@@ -74,7 +74,9 @@ ADMIN_DISCORD_IDS=
 
      Example: `https://abcdefghijk.supabase.co/auth/v1/callback`
 
-   Discord talks to **Supabase**, not to localhost. Do not put `localhost:3000/auth/callback` in the Discord portal.
+   Discord talks to **Supabase**, not to the Pick'Ems site. Do not put
+   `localhost:3000/auth/callback` or `https://pickems.nextlvlesports.com/auth/callback`
+   in the Discord portal.
 
 3. Scopes used by the app: `identify` (username + avatar). No email or guilds.
 
@@ -83,15 +85,15 @@ ADMIN_DISCORD_IDS=
 1. **Authentication → Providers → Discord** → Enable.
 2. Paste Discord **Client ID** and **Client Secret**. Save.
 3. **Authentication → URL Configuration**
-   - **Site URL:** `http://localhost:3000`
+   - **Site URL (production):** `https://pickems.nextlvlesports.com`
    - **Redirect URLs** (one per line):
 
      ```
      http://localhost:3000/auth/callback
-     https://<your-app>.vercel.app/auth/callback
+     https://pickems.nextlvlesports.com/auth/callback
      ```
 
-These app URLs are where Supabase sends the user **after** Discord. Add every origin you actually use.
+These app URLs are where Supabase sends the user **after** Discord. Add every origin you actually use. Keep the old host (`https://pickems.nl-esports.com/auth/callback`) only if that domain should still be able to log people in.
 
 ### Local env
 
@@ -103,13 +105,13 @@ NEXT_PUBLIC_SITE_URL=http://localhost:3000
 ADMIN_DISCORD_IDS=123456789012345678
 ```
 
-Never expose `SUPABASE_SERVICE_ROLE_KEY` in client code. Vercel: set the same keys and set `NEXT_PUBLIC_SITE_URL` to the production URL.
+Never expose `SUPABASE_SERVICE_ROLE_KEY` in client code. Vercel: set the same keys and set `NEXT_PUBLIC_SITE_URL=https://pickems.nextlvlesports.com`.
 
 ### Login flow in this repo
 
 1. `LoginButton` calls `supabase.auth.signInWithOAuth({ provider: "discord" })`.
 2. Discord → `https://<ref>.supabase.co/auth/v1/callback`.
-3. Supabase → `http://localhost:3000/auth/callback?code=...`.
+3. Supabase → `{origin}/auth/callback?code=...` (`http://localhost:3000` locally, `https://pickems.nextlvlesports.com` in production).
 4. `app/auth/callback/route.ts` exchanges the code for a session and upserts `public.users`.
 
 ## 4. Run locally
@@ -123,8 +125,8 @@ Open [http://localhost:3000](http://localhost:3000).
 ## 5. Deploy on Vercel
 
 1. Import the Git repo into Vercel.
-2. Set the same env vars (use the production site URL for `NEXT_PUBLIC_SITE_URL`).
-3. Add the production callback URLs in Discord and Supabase.
+2. Set the same env vars. Production `NEXT_PUBLIC_SITE_URL` is `https://pickems.nextlvlesports.com`.
+3. Add `https://pickems.nextlvlesports.com/auth/callback` in **Supabase** redirect URLs (not Discord). Discord still uses only the Supabase callback.
 
 ## Scoring (defaults)
 

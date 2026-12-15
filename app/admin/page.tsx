@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { AdminPanel } from "@/components/admin-panel";
+import { CreateTournamentForm } from "@/components/admin-bracket-manager";
 import { getCurrentProfile, isAdmin } from "@/lib/auth";
 import {
   getActiveLeague,
@@ -8,8 +9,13 @@ import {
   getLeagueTeams,
 } from "@/lib/data";
 
-export default async function AdminPage() {
+export default async function AdminPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ league?: string }>;
+}) {
   const profile = await getCurrentProfile();
+  const { league: requestedLeague } = await searchParams;
   if (!profile) redirect("/login?next=/admin");
   if (!isAdmin(profile)) {
     return (
@@ -24,20 +30,22 @@ export default async function AdminPage() {
     );
   }
 
-  const league = await getActiveLeague();
+  const leagues = await getLeagues();
+  const active = await getActiveLeague();
+  const league =
+    leagues.find((item) => item.id === requestedLeague) ?? active ?? leagues[0] ?? null;
   if (!league) {
     return (
-      <p className="text-sm text-muted">
-        No league is seeded yet. Run <code>supabase/complete.sql</code> or create
-        one below after the tables exist.
-      </p>
+      <div className="mx-auto max-w-6xl space-y-6">
+        <h1 className="font-display text-4xl font-semibold uppercase">Admin</h1>
+        <CreateTournamentForm />
+      </div>
     );
   }
 
-  const [teams, matches, leagues] = await Promise.all([
+  const [teams, matches] = await Promise.all([
     getLeagueTeams(league.id),
     getLeagueMatches(league.id),
-    getLeagues(),
   ]);
 
   return (
@@ -50,8 +58,8 @@ export default async function AdminPage() {
           Admin
         </h1>
         <p className="mt-2 text-sm text-muted">
-          Edit the active league, teams, and pairings here. Enter series winners
-          when games finish.
+          Editing {league.name} ({league.status}). Drafts stay off the public site
+          until you choose Make public.
         </p>
       </div>
       <AdminPanel

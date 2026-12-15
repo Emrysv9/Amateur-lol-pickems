@@ -3,6 +3,16 @@
 import { revalidatePath } from "next/cache";
 import { getCurrentProfile, isAdmin } from "@/lib/auth";
 import {
+  assignMatchIds,
+  commitResult,
+  confirmStructuralChange,
+  fromDbMatch,
+  generateBracket,
+  toDbPayload,
+  validateBracket,
+  withTeams,
+} from "@/lib/bracket/engine";
+import {
   getActiveLeague,
   getLeagueById,
   getLeagueMatches,
@@ -13,7 +23,7 @@ import { scorePick } from "@/lib/scoring";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Match, PickRow, Team } from "@/lib/types";
 
-type ActionResult = { ok: true } | { ok: false; error: string };
+type ActionResult = { ok: true } | { ok: false; error: string; needsConfirmation?: boolean };
 
 async function requireAdmin() {
   const profile = await getCurrentProfile();
@@ -29,95 +39,82 @@ function revalidateLeague() {
   revalidatePath("/leaderboard");
 }
 
-function applyWinnerPropagation(
-  matches: Match[],
-  matchId: string,
-  winnerId: string | null,
-): Match[] {
-  const byId = new Map(matches.map((m) => [m.id, { ...m }]));
-  const current = byId.get(matchId);
-  if (!current) return matches;
-
-  const previousWinner = current.winner_id;
-  current.winner_id = winnerId;
-
-  const walk = (from: Match, oldTeam: string | null, newTeam: string | null) => {
-    if (!from.next_match_id || !from.next_slot) return;
-    const next = byId.get(from.next_match_id);
-    if (!next) return;
-    const slotKey = from.next_slot === "a" ? "team_a_id" : "team_b_id";
-    const previous = next[slotKey];
-    next[slotKey] = newTeam;
-    if (next.winner_id && next.winner_id === oldTeam && oldTeam !== newTeam) {
-      const cleared = next.winner_id;
-      next.winner_id = null;
-      walk(next, cleared, null);
-    } else if (previous && previous !== newTeam && next.winner_id === previous) {
-      const cleared = next.winner_id;
-      next.winner_id = null;
-      walk(next, cleared, null);
-    }
-  };
-
-  walk(current, previousWinner, winnerId);
-  return Array.from(byId.values());
-}
-
 async function clearLaterRounds(admin: ReturnType<typeof createAdminClient>, leagueId: string) {
   const matches = await getLeagueMatches(leagueId);
   for (const match of matches.filter((m) => m.round !== "quarterfinal")) {
     await admin
       .from("matches")
-      .update({ team_a_id: null, team_b_id: null, winner_id: null })
+      .update({
+        team_a_id: null,
+        team_b_id: null,
+        winner_id: null,
+        score_a: null,
+        score_b: null,
+        status: "pending",
+      })
       .eq("id", match.id);
   }
   for (const match of matches.filter((m) => m.round === "quarterfinal")) {
-    await admin.from("matches").update({ winner_id: null }).eq("id", match.id);
+    await admin
+      .from("matches")
+      .update({ winner_id: null, score_a: null, score_b: null, status: "ready" })
+      .eq("id", match.id);
   }
 }
 
-export async function setMatchWinner(matchId: string, winnerId: string | null) {
+export async function setMatchWinner(
+  leagueId: string,
+  matchId: string,
+  winnerId: string | null,
+  confirmDownstream = false,
+  scores?: { scoreA: number | null; scoreB: number | null },
+) {
   const gate = await requireAdmin();
   if (!gate.ok) return gate;
 
-  const league = await getActiveLeague();
+  const league = await getLeagueById(leagueId);
   if (!league) return { ok: false as const, error: "League not found." };
 
-  const matches = await getLeagueMatches(league.id);
-  const match = matches.find((m) => m.id === matchId);
-  if (!match) return { ok: false as const, error: "Match not found." };
-  if (
-    winnerId &&
-    winnerId !== match.team_a_id &&
-    winnerId !== match.team_b_id
-  ) {
-    return { ok: false as const, error: "Winner must be one of the two teams." };
+  const matches = (await getLeagueMatches(league.id)).map((match) => fromDbMatch(match));
+  const result = commitResult(matches, matchId, winnerId, confirmDownstream);
+  if (!result.ok) {
+    return {
+      ok: false as const,
+      error: result.error,
+      needsConfirmation: Boolean(result.needsConfirmation),
+    };
   }
+  const next = scores
+    ? result.matches.map((match) =>
+        match.id === matchId
+          ? { ...match, scoreA: scores.scoreA, scoreB: scores.scoreB }
+          : match,
+      )
+    : result.matches;
+  const issues = validateBracket(next);
+  if (issues.length) return { ok: false as const, error: issues[0].message };
 
-  const updated = applyWinnerPropagation(matches, matchId, winnerId);
   const admin = createAdminClient();
+  const { error } = await admin.rpc("save_bracket_matches", {
+    p_league_id: league.id,
+    p_matches: toDbPayload(next),
+    p_replace: false,
+  });
+  if (error) return { ok: false as const, error: error.message };
 
-  for (const row of updated) {
-    const { error } = await admin
-      .from("matches")
-      .update({
-        team_a_id: row.team_a_id,
-        team_b_id: row.team_b_id,
-        winner_id: row.winner_id,
-      })
-      .eq("id", row.id);
-    if (error) return { ok: false as const, error: error.message };
+  if (league.is_active && league.status !== "draft") await recalculateStandings(league.id);
+  revalidatePath("/admin");
+  if (league.is_active && league.status !== "draft") {
+    revalidatePath("/");
+    revalidatePath("/leaderboard");
   }
-
-  await recalculateStandings(league.id);
-  revalidateLeague();
   return { ok: true as const };
 }
 
-export async function setSubmissionsLocked(locked: boolean) {
+export async function setSubmissionsLocked(leagueId: string, locked: boolean) {
   const gate = await requireAdmin();
   if (!gate.ok) return gate;
-  const league = await getActiveLeague();
+  const league = await getLeagueById(leagueId);
   if (!league) return { ok: false as const, error: "League not found." };
 
   const admin = createAdminClient();
@@ -132,15 +129,18 @@ export async function setSubmissionsLocked(locked: boolean) {
   return { ok: true as const };
 }
 
-export async function updateScoring(values: {
-  points_quarterfinal: number;
-  points_semifinal: number;
-  points_final: number;
-  points_champion: number;
-}) {
+export async function updateScoring(
+  leagueId: string,
+  values: {
+    points_quarterfinal: number;
+    points_semifinal: number;
+    points_final: number;
+    points_champion: number;
+  },
+) {
   const gate = await requireAdmin();
   if (!gate.ok) return gate;
-  const league = await getActiveLeague();
+  const league = await getLeagueById(leagueId);
   if (!league) return { ok: false as const, error: "League not found." };
 
   const admin = createAdminClient();
@@ -153,20 +153,29 @@ export async function updateScoring(values: {
 }
 
 export async function updateLeagueDetails(input: {
+  leagueId: string;
   name: string;
   description: string;
   lockAtLocal: string;
+  startsAtLocal?: string;
+  endsAtLocal?: string;
 }): Promise<ActionResult> {
   const gate = await requireAdmin();
   if (!gate.ok) return gate;
-  const league = await getActiveLeague();
+  const league = await getLeagueById(input.leagueId);
   if (!league) return { ok: false, error: "League not found." };
 
   const name = input.name.trim();
   if (!name) return { ok: false, error: "League name is required." };
   const lock_at = input.lockAtLocal ? easternLocalToIso(input.lockAtLocal) : null;
-  if (input.lockAtLocal && !lock_at) {
-    return { ok: false, error: "Lock time must be YYYY-MM-DDTHH:MM Eastern." };
+  const starts_at = input.startsAtLocal ? easternLocalToIso(input.startsAtLocal) : null;
+  const ends_at = input.endsAtLocal ? easternLocalToIso(input.endsAtLocal) : null;
+  if (
+    (input.lockAtLocal && !lock_at) ||
+    (input.startsAtLocal && !starts_at) ||
+    (input.endsAtLocal && !ends_at)
+  ) {
+    return { ok: false, error: "Dates must be YYYY-MM-DDTHH:MM Eastern." };
   }
 
   const admin = createAdminClient();
@@ -176,6 +185,8 @@ export async function updateLeagueDetails(input: {
       name,
       description: input.description.trim() || null,
       lock_at,
+      starts_at,
+      ends_at,
     })
     .eq("id", league.id);
   if (error) return { ok: false, error: error.message };
@@ -185,17 +196,18 @@ export async function updateLeagueDetails(input: {
 }
 
 export async function updateTeams(
+  leagueId: string,
   rows: Array<{ id: string; name: string; seed: number }>,
 ): Promise<ActionResult> {
   const gate = await requireAdmin();
   if (!gate.ok) return gate;
-  const league = await getActiveLeague();
+  const league = await getLeagueById(leagueId);
   if (!league) return { ok: false, error: "League not found." };
 
-  if (rows.length !== 8) return { ok: false, error: "An 8-team bracket needs 8 teams." };
+  const expected = rows.length;
   const seeds = new Set(rows.map((row) => row.seed));
-  if (seeds.size !== 8 || [...seeds].some((seed) => seed < 1 || seed > 8)) {
-    return { ok: false, error: "Seeds must be unique numbers 1 through 8." };
+  if (seeds.size !== expected || [...seeds].some((seed) => seed < 1 || seed > expected)) {
+    return { ok: false, error: `Seeds must be unique numbers 1 through ${expected}.` };
   }
   if (rows.some((row) => !row.name.trim())) {
     return { ok: false, error: "Every team needs a name." };
@@ -239,7 +251,7 @@ async function removeStoredLogos(
 export async function uploadTeamLogo(formData: FormData): Promise<ActionResult> {
   const gate = await requireAdmin();
   if (!gate.ok) return gate;
-  const league = await getActiveLeague();
+  const league = await getLeagueById(String(formData.get("leagueId") ?? ""));
   if (!league) return { ok: false, error: "League not found." };
 
   const teamId = String(formData.get("teamId") ?? "");
@@ -281,10 +293,10 @@ export async function uploadTeamLogo(formData: FormData): Promise<ActionResult> 
   return { ok: true };
 }
 
-export async function removeTeamLogo(teamId: string): Promise<ActionResult> {
+export async function removeTeamLogo(leagueId: string, teamId: string): Promise<ActionResult> {
   const gate = await requireAdmin();
   if (!gate.ok) return gate;
-  const league = await getActiveLeague();
+  const league = await getLeagueById(leagueId);
   if (!league) return { ok: false, error: "League not found." };
 
   const admin = createAdminClient();
@@ -300,11 +312,26 @@ export async function removeTeamLogo(teamId: string): Promise<ActionResult> {
   return { ok: true };
 }
 
-export async function applySeededQuarterfinals(): Promise<ActionResult> {
+export async function applySeededQuarterfinals(
+  leagueId: string,
+  confirm: string | null = null,
+): Promise<ActionResult> {
   const gate = await requireAdmin();
   if (!gate.ok) return gate;
-  const league = await getActiveLeague();
+  const league = await getLeagueById(leagueId);
   if (!league) return { ok: false, error: "League not found." };
+  const adminCount = createAdminClient();
+  const { count } = await adminCount
+    .from("picks")
+    .select("id", { count: "exact", head: true })
+    .eq("league_id", league.id);
+  const guard = confirmStructuralChange({
+    published: league.status !== "draft" || Boolean(league.published_at),
+    pickCount: count ?? 0,
+    confirm,
+    token: "APPLY",
+  });
+  if (!guard.ok) return guard;
 
   const [teams, matches] = await Promise.all([
     getLeagueTeams(league.id),
@@ -360,12 +387,26 @@ export async function applySeededQuarterfinals(): Promise<ActionResult> {
 }
 
 export async function updateQuarterfinals(
+  leagueId: string,
   pairings: Array<{ matchId: string; teamAId: string; teamBId: string }>,
+  confirm: string | null = null,
 ): Promise<ActionResult> {
   const gate = await requireAdmin();
   if (!gate.ok) return gate;
-  const league = await getActiveLeague();
+  const league = await getLeagueById(leagueId);
   if (!league) return { ok: false, error: "League not found." };
+  const counted = createAdminClient();
+  const { count } = await counted
+    .from("picks")
+    .select("id", { count: "exact", head: true })
+    .eq("league_id", league.id);
+  const guard = confirmStructuralChange({
+    published: league.status !== "draft" || Boolean(league.published_at),
+    pickCount: count ?? 0,
+    confirm,
+    token: "APPLY",
+  });
+  if (!guard.ok) return guard;
 
   const used = new Set<string>();
   for (const pairing of pairings) {
@@ -405,9 +446,20 @@ export async function setActiveLeague(leagueId: string): Promise<ActionResult> {
   const gate = await requireAdmin();
   if (!gate.ok) return gate;
   const admin = createAdminClient();
-  const { error: offError } = await admin.from("leagues").update({ is_active: false }).neq("id", leagueId);
+  const { error: offError } = await admin
+    .from("leagues")
+    .update({ is_active: false, status: "archived" })
+    .eq("is_active", true)
+    .neq("id", leagueId);
   if (offError) return { ok: false, error: offError.message };
-  const { error } = await admin.from("leagues").update({ is_active: true }).eq("id", leagueId);
+  const { error } = await admin
+    .from("leagues")
+    .update({
+      is_active: true,
+      status: "active",
+      published_at: new Date().toISOString(),
+    })
+    .eq("id", leagueId);
   if (error) return { ok: false, error: error.message };
   revalidateLeague();
   return { ok: true };
@@ -426,7 +478,6 @@ export async function createEightTeamLeague(input: {
   const lock_at = input.lockAtLocal ? easternLocalToIso(input.lockAtLocal) : null;
 
   const admin = createAdminClient();
-  await admin.from("leagues").update({ is_active: false }).eq("is_active", true);
 
   const { data: league, error: leagueError } = await admin
     .from("leagues")
@@ -434,9 +485,13 @@ export async function createEightTeamLeague(input: {
       slug: `${slugify(name)}-${Date.now().toString(36)}`,
       name,
       description: input.description.trim() || null,
-      is_active: true,
+      is_active: false,
+      status: "draft",
+      format: "single_elimination",
+      team_count: 8,
       lock_at,
       submissions_locked: false,
+      published_at: null,
     })
     .select("id")
     .single();
@@ -455,83 +510,31 @@ export async function createEightTeamLeague(input: {
     .select("id, seed");
   if (teamError || !teams) return { ok: false, error: teamError?.message ?? "Could not create teams." };
 
-  const { data: final, error: finalError } = await admin
-    .from("matches")
-    .insert({ league_id: league.id, round: "final", slot: 1 })
-    .select("id")
-    .single();
-  if (finalError || !final) return { ok: false, error: finalError?.message ?? "Could not create final." };
+  const matches = assignMatchIds(
+    withTeams(
+      generateBracket({
+        format: "single_elimination",
+        teamCount: 8,
+        seriesFormat: "bo3",
+        points: { quarterfinal: 1, semifinal: 2, final: 4 },
+      }),
+      teams,
+    ),
+    () => crypto.randomUUID(),
+  );
+  const { error: saveError } = await admin.rpc("save_bracket_matches", {
+    p_league_id: league.id,
+    p_matches: toDbPayload(matches),
+    p_replace: true,
+  });
+  if (saveError) return { ok: false, error: saveError.message };
 
-  const { data: semis, error: sfError } = await admin
-    .from("matches")
-    .insert([
-      {
-        league_id: league.id,
-        round: "semifinal",
-        slot: 1,
-        next_match_id: final.id,
-        next_slot: "a",
-      },
-      {
-        league_id: league.id,
-        round: "semifinal",
-        slot: 2,
-        next_match_id: final.id,
-        next_slot: "b",
-      },
-    ])
-    .select("id, slot");
-  if (sfError || !semis) return { ok: false, error: sfError?.message ?? "Could not create semifinals." };
-
-  const sf1 = semis.find((row) => row.slot === 1)!;
-  const sf2 = semis.find((row) => row.slot === 2)!;
-  const bySeed = new Map(teams.map((team) => [team.seed, team.id]));
-
-  const { error: qfError } = await admin.from("matches").insert([
-    {
-      league_id: league.id,
-      round: "quarterfinal",
-      slot: 1,
-      team_a_id: bySeed.get(1),
-      team_b_id: bySeed.get(8),
-      next_match_id: sf1.id,
-      next_slot: "a",
-    },
-    {
-      league_id: league.id,
-      round: "quarterfinal",
-      slot: 2,
-      team_a_id: bySeed.get(2),
-      team_b_id: bySeed.get(7),
-      next_match_id: sf2.id,
-      next_slot: "a",
-    },
-    {
-      league_id: league.id,
-      round: "quarterfinal",
-      slot: 3,
-      team_a_id: bySeed.get(3),
-      team_b_id: bySeed.get(6),
-      next_match_id: sf2.id,
-      next_slot: "b",
-    },
-    {
-      league_id: league.id,
-      round: "quarterfinal",
-      slot: 4,
-      team_a_id: bySeed.get(4),
-      team_b_id: bySeed.get(5),
-      next_match_id: sf1.id,
-      next_slot: "b",
-    },
-  ]);
-  if (qfError) return { ok: false, error: qfError.message };
-
-  revalidateLeague();
+  revalidatePath("/admin");
   return { ok: true };
 }
 
 export async function resetLeague(input: {
+  leagueId: string;
   confirm: string;
   resetTeamNames: boolean;
 }): Promise<ActionResult> {
@@ -541,7 +544,7 @@ export async function resetLeague(input: {
     return { ok: false, error: "Type RESET to confirm." };
   }
 
-  const league = await getActiveLeague();
+  const league = await getLeagueById(input.leagueId);
   if (!league) return { ok: false, error: "League not found." };
 
   const admin = createAdminClient();

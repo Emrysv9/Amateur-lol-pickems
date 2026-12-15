@@ -20,41 +20,47 @@ async function supabaseOrNull() {
 export async function getActiveLeague(): Promise<League | null> {
   const supabase = await supabaseOrNull();
   if (!supabase) return null;
-  const { data: active } = await supabase
+  const { data: active, error: activeError } = await supabase
     .from("leagues")
     .select(ACTIVE_LEAGUE_SELECT)
     .eq("is_active", true)
+    .neq("status", "draft")
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
+  if (activeError) console.error("getActiveLeague", activeError.message);
   if (active) return active;
-  const { data: anyLeague } = await supabase
+  const { data: anyLeague, error: fallbackError } = await supabase
     .from("leagues")
     .select(ACTIVE_LEAGUE_SELECT)
+    .neq("status", "draft")
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
+  if (fallbackError) console.error("getActiveLeague", fallbackError.message);
   return anyLeague;
 }
 
 export async function getLeagueById(id: string): Promise<League | null> {
   const supabase = await supabaseOrNull();
   if (!supabase) return null;
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("leagues")
     .select(ACTIVE_LEAGUE_SELECT)
     .eq("id", id)
     .maybeSingle();
+  if (error) console.error("getLeagueById", error.message);
   return data;
 }
 
 export async function getLeagues(): Promise<League[]> {
   const supabase = await supabaseOrNull();
   if (!supabase) return [];
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("leagues")
     .select(ACTIVE_LEAGUE_SELECT)
     .order("created_at", { ascending: false });
+  if (error) console.error("getLeagues", error.message);
   return data ?? [];
 }
 
@@ -75,7 +81,7 @@ export async function getLeagueMatches(leagueId: string): Promise<Match[]> {
   const { data } = await supabase
     .from("matches")
     .select(
-      "id, league_id, round, slot, team_a_id, team_b_id, winner_id, next_match_id, next_slot",
+      "id, league_id, round, slot, team_a_id, team_b_id, winner_id, next_match_id, next_slot, bracket, round_number, loser_next_match_id, loser_next_slot, series_format, score_a, score_b, status, scheduled_at, points, manual_participants",
     )
     .eq("league_id", leagueId)
     .order("slot", { ascending: true });

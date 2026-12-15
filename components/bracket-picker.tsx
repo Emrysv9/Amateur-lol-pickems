@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { saveBracketPick } from "@/lib/actions/picks";
+import { isLegacyEightTeamBracket } from "@/lib/bracket/engine";
+import { BracketBoard } from "@/components/bracket-board";
 import { TeamLogo } from "@/components/team-logo";
 import type { League, Match, PickRow, Team } from "@/lib/types";
 
@@ -20,7 +22,14 @@ function teamName(teams: Team[], id: string | null) {
   return teams.find((t) => t.id === id)?.name ?? "TBD";
 }
 
-export function BracketPicker({
+export function BracketPicker(props: Props) {
+  if (!isLegacyEightTeamBracket(props.matches)) {
+    return <BracketBoard {...props} />;
+  }
+  return <LegacyBracketPicker {...props} />;
+}
+
+function LegacyBracketPicker({
   league,
   matches,
   teams,

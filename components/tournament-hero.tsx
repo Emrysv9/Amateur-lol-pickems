@@ -33,7 +33,7 @@ export function TournamentHero({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-display text-[11px] font-semibold uppercase tracking-[0.28em] text-primary">
-                Playoffs
+                {league.format === "double_elimination" ? "Double elimination" : "Playoffs"}
               </span>
               <span
                 className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
@@ -60,6 +60,7 @@ export function TournamentHero({
             <span className="mt-0.5 block font-mono normal-case tracking-normal text-muted">
               {league.points_quarterfinal}/{league.points_semifinal}/
               {league.points_final}/{league.points_champion}
+              {league.team_count ? ` · ${league.team_count} teams` : ""}
             </span>
           </p>
         </div>

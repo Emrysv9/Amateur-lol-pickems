@@ -1,8 +1,15 @@
-import type { Match, Round, Team } from "@/lib/types";
+import {
+  championshipMatch,
+  fromDbMatch,
+  isLegacyEightTeamBracket,
+  matchLabel,
+  openingMatchIds,
+} from "@/lib/bracket/engine";
+import type { Match, Team } from "@/lib/types";
 
 export type CommunityMatchup = {
   id: string;
-  round: Round;
+  round: string;
   slot: number;
   title: string;
   teamAName: string;
@@ -98,6 +105,9 @@ export function computeCommunityPickRates(
   teams: Team[],
   picks: CommunityPickInput[],
 ): CommunityPickRates {
+  if (!isLegacyEightTeamBracket(matches)) {
+    return computeFlexibleRates(matches, teams, picks);
+  }
   const { qf, sf, finals } = byRound(matches);
   const matchups: CommunityMatchup[] = [];
   const finalMatch = finals[0];
@@ -147,6 +157,76 @@ export function computeCommunityPickRates(
     teams,
     picks.length,
     picks.map((pick) => qf.map((match) => pick.selections[match.id])),
+  );
+
+  return {
+    submissionCount: picks.length,
+    matchups,
+    mostPickedChampion: championOwnership[0] ?? null,
+    championOwnership,
+    finalistOwnership,
+    finalFourOwnership,
+  };
+}
+
+function computeFlexibleRates(
+  matches: Match[],
+  teams: Team[],
+  picks: CommunityPickInput[],
+): CommunityPickRates {
+  const graph = matches.map((match) => fromDbMatch(match));
+  const openings = openingMatchIds(graph);
+  const labels = new Map(graph.map((match) => [match.id, matchLabel(match, graph)]));
+  const matchups: CommunityMatchup[] = [];
+
+  for (const match of graph) {
+    if (!openings.has(match.id) || !match.teamAId || !match.teamBId) continue;
+    let aWins = 0;
+    let bWins = 0;
+    for (const pick of picks) {
+      const winner = pick.selections[match.id];
+      if (winner === match.teamAId) aWins += 1;
+      else if (winner === match.teamBId) bWins += 1;
+    }
+    const [teamAPercent, teamBPercent] = percents(aWins, bWins);
+    matchups.push({
+      id: match.id,
+      round: match.round,
+      slot: match.slot,
+      title: labels.get(match.id) ?? "Match",
+      teamAName: teamName(teams, match.teamAId),
+      teamBName: teamName(teams, match.teamBId),
+      teamALogo: teamLogo(teams, match.teamAId),
+      teamBLogo: teamLogo(teams, match.teamBId),
+      teamAPercent,
+      teamBPercent,
+      teamACount: aWins,
+      teamBCount: bWins,
+      sampleSize: aWins + bWins,
+    });
+  }
+
+  const champion = championshipMatch(graph);
+  const finalistSources = graph.filter((match) => match.nextMatchId === champion?.id);
+  const finalistIds = new Set(finalistSources.map((match) => match.id));
+  const semiSources = graph.filter((match) => match.nextMatchId && finalistIds.has(match.nextMatchId));
+
+  const championOwnership = ownershipRows(
+    teams,
+    picks.length,
+    picks.map((pick) => [
+      pick.championTeamId || (champion ? pick.selections[champion.id] : null),
+    ]),
+  );
+  const finalistOwnership = ownershipRows(
+    teams,
+    picks.length,
+    picks.map((pick) => finalistSources.map((match) => pick.selections[match.id])),
+  );
+  const finalFourOwnership = ownershipRows(
+    teams,
+    picks.length,
+    picks.map((pick) => semiSources.map((match) => pick.selections[match.id])),
   );
 
   return {

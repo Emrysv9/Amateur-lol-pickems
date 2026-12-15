@@ -1,42 +1,43 @@
+import {
+  countCorrectGraph,
+  decidedGraphCount,
+  scoreGraph,
+  type ScoreMatch,
+} from "@/lib/bracket/engine";
 import type { League, Match, PickRow } from "@/lib/types";
-import { pointsForRound } from "@/lib/types";
 
-export function scorePick(
-  pick: PickRow,
-  matches: Match[],
-  league: League,
-): number {
-  let score = 0;
-  for (const match of matches) {
-    if (!match.winner_id) continue;
-    if (pick.selections[match.id] === match.winner_id) {
-      score += pointsForRound(league, match.round);
-    }
-  }
-  const final = matches.find((m) => m.round === "final");
-  if (final?.winner_id && pick.champion_team_id === final.winner_id) {
-    score += league.points_champion;
-  }
-  return score;
+function toScoreMatch(match: Match): ScoreMatch {
+  return {
+    id: match.id,
+    round: match.round,
+    bracket: match.bracket,
+    points: match.points,
+    winnerId: match.winner_id,
+    nextMatchId: match.next_match_id,
+  };
+}
+
+export function scorePick(pick: PickRow, matches: Match[], league: League): number {
+  return scoreGraph(
+    { selections: pick.selections, championTeamId: pick.champion_team_id },
+    matches.map(toScoreMatch),
+    league,
+  );
 }
 
 export function decidedPredictionCount(matches: Match[]): number {
-  let count = matches.filter((match) => match.winner_id).length;
-  if (matches.some((match) => match.round === "final" && match.winner_id)) {
-    count += 1;
-  }
-  return count;
+  return decidedGraphCount(matches.map(toScoreMatch));
 }
 
 export function countCorrectPicks(pick: PickRow, matches: Match[]): number {
-  let correct = 0;
-  for (const match of matches) {
-    if (!match.winner_id) continue;
-    if (pick.selections[match.id] === match.winner_id) correct += 1;
-  }
-  const final = matches.find((match) => match.round === "final");
-  if (final?.winner_id && pick.champion_team_id === final.winner_id) {
-    correct += 1;
-  }
-  return correct;
+  return countCorrectGraph(
+    { selections: pick.selections, championTeamId: pick.champion_team_id },
+    matches.map(toScoreMatch),
+    {
+      points_quarterfinal: 0,
+      points_semifinal: 0,
+      points_final: 0,
+      points_champion: 0,
+    },
+  );
 }

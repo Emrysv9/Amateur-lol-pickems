@@ -1,12 +1,11 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import {
   applySeededQuarterfinals,
-  createEightTeamLeague,
   removeTeamLogo,
   resetLeague,
-  setActiveLeague,
   setMatchWinner,
   setSubmissionsLocked,
   updateLeagueDetails,
@@ -15,6 +14,9 @@ import {
   updateTeams,
   uploadTeamLogo,
 } from "@/lib/actions/admin";
+import { setLeagueStatus } from "@/lib/actions/tournament";
+import { isLegacyEightTeamBracket } from "@/lib/bracket/engine";
+import { AdminBracketManager, CreateTournamentForm } from "@/components/admin-bracket-manager";
 import { TeamLogo } from "@/components/team-logo";
 import { isoToEasternLocal } from "@/lib/eastern-time";
 import type { League, Match, Team } from "@/lib/types";
@@ -33,8 +35,16 @@ export function AdminPanel({
   matches: Match[];
   teams: Team[];
 }) {
+  const router = useRouter();
   const [message, setMessage] = useState<string | null>(null);
+  const [confirmPairings, setConfirmPairings] = useState("");
+  const [pendingResult, setPendingResult] = useState<{
+    matchId: string;
+    winnerId: string | null;
+    message: string;
+  } | null>(null);
   const [pending, startTransition] = useTransition();
+  const legacy = isLegacyEightTeamBracket(matches);
 
   const rounds: Array<{ key: Match["round"]; label: string }> = [
     { key: "quarterfinal", label: "Enter winners" },
@@ -54,38 +64,50 @@ export function AdminPanel({
   return (
     <div className="space-y-10">
       {message ? <p className="text-sm text-primary">{message}</p> : null}
+      <CreateTournamentForm />
 
       <section className="rounded-2xl border border-border bg-surface p-6">
         <h2 className="font-display text-xl font-semibold uppercase">
-          Active tournament
+          Tournament
         </h2>
         <p className="mt-1 text-sm text-muted">
-          The public site shows the active league. Create another 8-team
-          playoff when you need a new event — no code change required.
+          Choosing a tournament here only opens it for editing. It does not change
+          what the public site shows.
         </p>
-        {leagues.length > 1 ? (
-          <div className="mt-4 flex flex-wrap items-center gap-3">
-            <select
-              className={fieldClass + " max-w-md"}
-              defaultValue={league.id}
-              disabled={pending}
-              onChange={(e) => {
-                const id = e.target.value;
-                startTransition(async () => {
-                  const result = await setActiveLeague(id);
-                  setMessage(result.ok ? "Active league updated." : result.error);
-                });
-              }}
-            >
-              {leagues.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                  {item.is_active ? " (active)" : ""}
-                </option>
-              ))}
-            </select>
-          </div>
-        ) : null}
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <select
+            className={fieldClass + " max-w-md"}
+            value={league.id}
+            onChange={(event) => router.push(`/admin?league=${event.target.value}`)}
+          >
+            {leagues.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name} · {item.status}
+                {item.is_active ? " · public" : ""}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={pending || league.status === "active"}
+            onClick={() =>
+              startTransition(async () => {
+                const result = await setLeagueStatus(league.id, "active", false);
+                if (!result.ok && result.needsConfirmation) {
+                  const confirmed = window.confirm(result.error);
+                  if (!confirmed) return;
+                  const published = await setLeagueStatus(league.id, "active", true);
+                  setMessage(published.ok ? "This tournament is now public." : published.error);
+                  return;
+                }
+                setMessage(result.ok ? "This tournament is now public." : result.error);
+              })
+            }
+            className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-on-primary disabled:opacity-50"
+          >
+            Make public
+          </button>
+        </div>
 
         <form
           className="mt-4 grid gap-3"
@@ -94,9 +116,12 @@ export function AdminPanel({
             const form = new FormData(e.currentTarget);
             startTransition(async () => {
               const result = await updateLeagueDetails({
+                leagueId: league.id,
                 name: String(form.get("name") ?? ""),
                 description: String(form.get("description") ?? ""),
                 lockAtLocal: String(form.get("lockAt") ?? ""),
+                startsAtLocal: String(form.get("startsAt") ?? ""),
+                endsAtLocal: String(form.get("endsAt") ?? ""),
               });
               setMessage(result.ok ? "League details saved." : result.error);
             });
@@ -115,15 +140,35 @@ export function AdminPanel({
               className={fieldClass}
             />
           </label>
-          <label className="text-xs uppercase text-muted">
-            Predictions lock (Eastern Time)
-            <input
-              name="lockAt"
-              type="datetime-local"
-              defaultValue={isoToEasternLocal(league.lock_at)}
-              className={fieldClass + " max-w-xs"}
-            />
-          </label>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="text-xs uppercase text-muted">
+              Start (Eastern)
+              <input
+                name="startsAt"
+                type="datetime-local"
+                defaultValue={isoToEasternLocal(league.starts_at)}
+                className={fieldClass}
+              />
+            </label>
+            <label className="text-xs uppercase text-muted">
+              End (Eastern)
+              <input
+                name="endsAt"
+                type="datetime-local"
+                defaultValue={isoToEasternLocal(league.ends_at)}
+                className={fieldClass}
+              />
+            </label>
+            <label className="text-xs uppercase text-muted">
+              Predictions lock (Eastern)
+              <input
+                name="lockAt"
+                type="datetime-local"
+                defaultValue={isoToEasternLocal(league.lock_at)}
+                className={fieldClass}
+              />
+            </label>
+          </div>
           <button
             type="submit"
             disabled={pending}
@@ -152,7 +197,7 @@ export function AdminPanel({
               seed: Number(form.get(`seed-${team.id}`)),
             }));
             startTransition(async () => {
-              const result = await updateTeams(rows);
+              const result = await updateTeams(league.id, rows);
               setMessage(result.ok ? "Teams saved." : result.error);
             });
           }}
@@ -170,7 +215,7 @@ export function AdminPanel({
                   name={`seed-${team.id}`}
                   type="number"
                   min={1}
-                  max={8}
+                  max={Math.max(league.team_count, teams.length, 8)}
                   defaultValue={team.seed ?? undefined}
                   className={fieldClass}
                   aria-label="Seed"
@@ -193,6 +238,7 @@ export function AdminPanel({
                         e.target.value = "";
                         if (!file) return;
                         const body = new FormData();
+                        body.set("leagueId", league.id);
                         body.set("teamId", team.id);
                         body.set("file", file);
                         startTransition(async () => {
@@ -208,7 +254,7 @@ export function AdminPanel({
                       disabled={pending}
                       onClick={() =>
                         startTransition(async () => {
-                          const result = await removeTeamLogo(team.id);
+                          const result = await removeTeamLogo(league.id, team.id);
                           setMessage(result.ok ? "Logo removed." : result.error);
                         })
                       }
@@ -230,6 +276,7 @@ export function AdminPanel({
         </form>
       </section>
 
+      {legacy ? (
       <section className="rounded-2xl border border-border bg-surface p-6">
         <h2 className="font-display text-xl font-semibold uppercase">
           Quarterfinal pairings
@@ -243,7 +290,7 @@ export function AdminPanel({
           disabled={pending}
           onClick={() =>
             startTransition(async () => {
-              const result = await applySeededQuarterfinals();
+              const result = await applySeededQuarterfinals(league.id, confirmPairings || null);
               setMessage(
                 result.ok ? "Applied 1v8, 2v7, 3v6, 4v5 from seeds." : result.error,
               );
@@ -264,7 +311,7 @@ export function AdminPanel({
               teamBId: String(form.get(`b-${match.id}`) ?? ""),
             }));
             startTransition(async () => {
-              const result = await updateQuarterfinals(pairings);
+              const result = await updateQuarterfinals(league.id, pairings, confirmPairings || null);
               setMessage(result.ok ? "Pairings saved." : result.error);
             });
           }}
@@ -316,6 +363,15 @@ export function AdminPanel({
                 </label>
               </div>
           ))}
+          <label className="block text-xs uppercase text-muted">
+            Type APPLY if predictions have been saved
+            <input
+              value={confirmPairings}
+              onChange={(event) => setConfirmPairings(event.target.value)}
+              className={fieldClass + " max-w-xs"}
+              autoComplete="off"
+            />
+          </label>
           <button
             type="submit"
             disabled={pending}
@@ -325,6 +381,9 @@ export function AdminPanel({
           </button>
         </form>
       </section>
+      ) : (
+        <AdminBracketManager league={league} matches={matches} teams={teams} />
+      )}
 
       <section className="rounded-2xl border border-error/50 bg-error/10 p-6">
         <h2 className="font-display text-xl font-semibold uppercase text-error">
@@ -343,6 +402,7 @@ export function AdminPanel({
             const form = new FormData(e.currentTarget);
             startTransition(async () => {
               const result = await resetLeague({
+                leagueId: league.id,
                 confirm: String(form.get("confirm") ?? ""),
                 resetTeamNames: form.get("resetTeams") === "on",
               });
@@ -362,7 +422,7 @@ export function AdminPanel({
               defaultChecked
               className="mt-1"
             />
-            Replace team names with Team 1–8 so you can type the next roster
+            Replace team names with numbered placeholders so you can type the next roster
           </label>
           <label className="block text-xs uppercase text-muted">
             Type RESET to confirm
@@ -385,51 +445,6 @@ export function AdminPanel({
 
       <section className="rounded-2xl border border-border bg-surface p-6">
         <h2 className="font-display text-xl font-semibold uppercase">
-          New 8-team league
-        </h2>
-        <p className="mt-1 text-sm text-muted">
-          Creates a fresh bracket, marks it active, and leaves this one in the
-          database for history.
-        </p>
-        <form
-          className="mt-4 grid gap-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const form = new FormData(e.currentTarget);
-            startTransition(async () => {
-              const result = await createEightTeamLeague({
-                name: String(form.get("newName") ?? ""),
-                description: String(form.get("newDescription") ?? ""),
-                lockAtLocal: String(form.get("newLock") ?? ""),
-              });
-              setMessage(result.ok ? "New league created and set active." : result.error);
-            });
-          }}
-        >
-          <label className="text-xs uppercase text-muted">
-            Name
-            <input name="newName" required className={fieldClass} />
-          </label>
-          <label className="text-xs uppercase text-muted">
-            Description
-            <input name="newDescription" className={fieldClass} />
-          </label>
-          <label className="text-xs uppercase text-muted">
-            Lock (Eastern)
-            <input name="newLock" type="datetime-local" className={fieldClass + " max-w-xs"} />
-          </label>
-          <button
-            type="submit"
-            disabled={pending}
-            className="w-fit rounded-md border border-primary/50 px-4 py-2 text-sm text-primary"
-          >
-            Create league
-          </button>
-        </form>
-      </section>
-
-      <section className="rounded-2xl border border-border bg-surface p-6">
-        <h2 className="font-display text-xl font-semibold uppercase">
           Tournament lock
         </h2>
         <p className="mt-1 text-sm text-muted">
@@ -441,7 +456,7 @@ export function AdminPanel({
           disabled={pending}
           onClick={() =>
             startTransition(async () => {
-              const result = await setSubmissionsLocked(!league.submissions_locked);
+              const result = await setSubmissionsLocked(league.id, !league.submissions_locked);
               setMessage(
                 result.ok
                   ? league.submissions_locked
@@ -465,7 +480,7 @@ export function AdminPanel({
             e.preventDefault();
             const form = new FormData(e.currentTarget);
             startTransition(async () => {
-              const result = await updateScoring({
+              const result = await updateScoring(league.id, {
                 points_quarterfinal: Number(form.get("qf")),
                 points_semifinal: Number(form.get("sf")),
                 points_final: Number(form.get("final")),
@@ -500,7 +515,31 @@ export function AdminPanel({
         </form>
       </section>
 
-      {rounds.map((round) => (
+      {legacy && pendingResult ? (
+        <div className="rounded-xl border border-error/50 bg-error/10 p-4 text-sm">
+          <p>{pendingResult.message}</p>
+          <button
+            type="button"
+            className="mt-3 rounded-md bg-error px-3 py-1.5 text-sm font-semibold"
+            onClick={() =>
+              startTransition(async () => {
+                const result = await setMatchWinner(
+                  league.id,
+                  pendingResult.matchId,
+                  pendingResult.winnerId,
+                  true,
+                );
+                setMessage(result.ok ? "Result corrected." : result.error);
+                if (result.ok) setPendingResult(null);
+              })
+            }
+          >
+            Clear downstream results and save
+          </button>
+        </div>
+      ) : null}
+      {legacy
+        ? rounds.map((round) => (
         <section key={round.key} className="space-y-3">
           <h2 className="font-display text-xl font-semibold uppercase">
             {round.label}
@@ -537,8 +576,13 @@ export function AdminPanel({
                   onChange={(e) => {
                     const value = e.target.value || null;
                     startTransition(async () => {
-                      const result = await setMatchWinner(match.id, value);
-                      setMessage(result.ok ? "Result saved." : result.error);
+                      const result = await setMatchWinner(league.id, match.id, value, false);
+                      if (!result.ok && "needsConfirmation" in result && result.needsConfirmation) {
+                        setPendingResult({ matchId: match.id, winnerId: value, message: result.error });
+                        return;
+                      }
+                      setPendingResult(null);
+                      setMessage(result.ok ? "Result saved. Predictions were not changed." : result.error);
                     });
                   }}
                 >
@@ -553,7 +597,8 @@ export function AdminPanel({
               </div>
             ))}
         </section>
-      ))}
+      ))
+        : null}
     </div>
   );
 }

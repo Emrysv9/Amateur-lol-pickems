@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { getCurrentProfile } from "@/lib/auth";
+import { championshipMatch, fromDbMatch, predictBracket } from "@/lib/bracket/engine";
 import { getActiveLeague, getLeagueMatches, getUserPick } from "@/lib/data";
 import { createClient } from "@/lib/supabase/server";
 import { isLeagueLocked } from "@/lib/types";
@@ -19,21 +20,18 @@ export async function saveBracketPick(input: {
     return { ok: false, error: "Predictions are locked." };
   }
 
-  const matches = await getLeagueMatches(league.id);
-  const qf = matches.filter((m) => m.round === "quarterfinal");
-  for (const match of qf) {
-    if (!input.selections[match.id]) {
-      return { ok: false, error: "Pick a winner for every quarterfinal." };
-    }
+  const matches = (await getLeagueMatches(league.id)).map((match) => fromDbMatch(match));
+  const predicted = predictBracket(matches, input.selections);
+  const unfinished = matches.filter((match) => {
+    const slot = predicted.slots.get(match.id);
+    return slot?.teamAId && slot.teamBId && !predicted.cleanedSelections[match.id];
+  });
+  if (unfinished.length > 0) {
+    return { ok: false, error: "Pick a winner for every match." };
   }
-  const sf = matches.filter((m) => m.round === "semifinal");
-  for (const match of sf) {
-    if (!input.selections[match.id]) {
-      return { ok: false, error: "Pick a winner for every semifinal." };
-    }
-  }
-  const final = matches.find((m) => m.round === "final");
-  if (!final || !input.selections[final.id] || !input.championTeamId) {
+  const final = championshipMatch(matches);
+  const championTeamId = final ? predicted.cleanedSelections[final.id] ?? null : null;
+  if (!final || !championTeamId || championTeamId !== input.championTeamId) {
     return { ok: false, error: "Pick a finals winner and champion." };
   }
 
@@ -42,8 +40,8 @@ export async function saveBracketPick(input: {
   const payload = {
     league_id: league.id,
     user_id: profile.id,
-    champion_team_id: input.championTeamId,
-    selections: input.selections,
+    champion_team_id: championTeamId,
+    selections: predicted.cleanedSelections,
     submitted_at: existing?.submitted_at ?? new Date().toISOString(),
   };
 

@@ -9,6 +9,8 @@ import { countCorrectPicks, scorePick } from "@/lib/scoring";
 import type { League, Match, PickRow, StandingRow, Team } from "@/lib/types";
 import { ACTIVE_LEAGUE_SELECT } from "@/lib/types";
 
+const LEGACY_LEAGUE_SELECT = ACTIVE_LEAGUE_SELECT.replace(", archived_at", "");
+
 async function supabaseOrNull() {
   try {
     return await createClient();
@@ -17,51 +19,57 @@ async function supabaseOrNull() {
   }
 }
 
-export async function getActiveLeague(): Promise<League | null> {
+async function readLeagues(
+  label: string,
+  query: (columns: string) => PromiseLike<{ data: unknown; error: { message: string } | null }>,
+): Promise<League[]> {
+  const first = await query(ACTIVE_LEAGUE_SELECT);
+  if (!first.error) return (first.data ?? []) as League[];
+  if (!first.error.message.includes("archived_at")) {
+    console.error(label, first.error.message);
+    return [];
+  }
+  const second = await query(LEGACY_LEAGUE_SELECT);
+  if (second.error) {
+    console.error(label, second.error.message);
+    return [];
+  }
+  const rows = Array.isArray(second.data) ? second.data : second.data ? [second.data] : [];
+  return rows.map((row) => ({ ...(row as object), archived_at: null }) as League);
+}
+
+export async function getLeaguesByStatus(status: League["status"]): Promise<League[]> {
+  const supabase = await supabaseOrNull();
+  if (!supabase) return [];
+  return readLeagues("getLeaguesByStatus", (columns) =>
+    supabase.from("leagues").select(columns).eq("status", status).order("created_at", { ascending: false }),
+  );
+}
+
+export async function getLeagueBySlug(slug: string): Promise<League | null> {
   const supabase = await supabaseOrNull();
   if (!supabase) return null;
-  const { data: active, error: activeError } = await supabase
-    .from("leagues")
-    .select(ACTIVE_LEAGUE_SELECT)
-    .eq("is_active", true)
-    .neq("status", "draft")
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (activeError) console.error("getActiveLeague", activeError.message);
-  if (active) return active;
-  const { data: anyLeague, error: fallbackError } = await supabase
-    .from("leagues")
-    .select(ACTIVE_LEAGUE_SELECT)
-    .neq("status", "draft")
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (fallbackError) console.error("getActiveLeague", fallbackError.message);
-  return anyLeague;
+  const rows = await readLeagues("getLeagueBySlug", (columns) =>
+    supabase.from("leagues").select(columns).eq("slug", slug).limit(1),
+  );
+  return rows[0] ?? null;
 }
 
 export async function getLeagueById(id: string): Promise<League | null> {
   const supabase = await supabaseOrNull();
   if (!supabase) return null;
-  const { data, error } = await supabase
-    .from("leagues")
-    .select(ACTIVE_LEAGUE_SELECT)
-    .eq("id", id)
-    .maybeSingle();
-  if (error) console.error("getLeagueById", error.message);
-  return data;
+  const rows = await readLeagues("getLeagueById", (columns) =>
+    supabase.from("leagues").select(columns).eq("id", id).limit(1),
+  );
+  return rows[0] ?? null;
 }
 
 export async function getLeagues(): Promise<League[]> {
   const supabase = await supabaseOrNull();
   if (!supabase) return [];
-  const { data, error } = await supabase
-    .from("leagues")
-    .select(ACTIVE_LEAGUE_SELECT)
-    .order("created_at", { ascending: false });
-  if (error) console.error("getLeagues", error.message);
-  return data ?? [];
+  return readLeagues("getLeagues", (columns) =>
+    supabase.from("leagues").select(columns).order("created_at", { ascending: false }),
+  );
 }
 
 export async function getLeagueTeams(leagueId: string): Promise<Team[]> {

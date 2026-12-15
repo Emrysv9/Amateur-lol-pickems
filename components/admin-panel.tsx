@@ -63,6 +63,12 @@ export function AdminPanel({
 
   return (
     <div className="space-y-10">
+      {league.status === "archived" ? (
+        <p className="rounded-xl border border-primary/40 bg-primary/10 px-4 py-3 text-sm text-primary">
+          This tournament is archived and read-only. Restore it to manage it again.
+          Restoring keeps predictions locked.
+        </p>
+      ) : null}
       {message ? <p className="text-sm text-primary">{message}</p> : null}
       <CreateTournamentForm />
 
@@ -71,8 +77,8 @@ export function AdminPanel({
           Tournament Settings
         </h2>
         <p className="mt-1 text-sm text-muted">
-          Choosing a tournament here only opens it for editing. It does not change
-          what the public site shows.
+          Editing this tournament does not change any other tournament. Publishing
+          leaves the other active tournaments public.
         </p>
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <select
@@ -83,30 +89,75 @@ export function AdminPanel({
             {leagues.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.name} · {item.status}
-                {item.is_active ? " · public" : ""}
               </option>
             ))}
           </select>
-          <button
-            type="button"
-            disabled={pending || league.status === "active"}
-            onClick={() =>
-              startTransition(async () => {
-                const result = await setLeagueStatus(league.id, "active", false);
-                if (!result.ok && result.needsConfirmation) {
-                  const confirmed = window.confirm(result.error);
-                  if (!confirmed) return;
-                  const published = await setLeagueStatus(league.id, "active", true);
-                  setMessage(published.ok ? "This tournament is now public." : published.error);
-                  return;
-                }
-                setMessage(result.ok ? "This tournament is now public." : result.error);
-              })
-            }
-            className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-on-primary disabled:opacity-50"
-          >
-            Make public
-          </button>
+          {league.status === "archived" ? (
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() =>
+                startTransition(async () => {
+                  const result = await setLeagueStatus(league.id, "active", false);
+                  if (!result.ok && result.needsConfirmation) {
+                    if (!window.confirm(result.error)) return;
+                    const restored = await setLeagueStatus(league.id, "active", true);
+                    setMessage(
+                      restored.ok
+                        ? "Tournament restored. Predictions stay locked until you unlock them."
+                        : restored.error,
+                    );
+                    return;
+                  }
+                  setMessage(result.ok ? "Tournament restored." : result.error);
+                })
+              }
+              className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-on-primary disabled:opacity-50"
+            >
+              Restore tournament
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={pending || league.status === "active"}
+              onClick={() =>
+                startTransition(async () => {
+                  const result = await setLeagueStatus(league.id, "active", false);
+                  if (!result.ok && result.needsConfirmation) {
+                    if (!window.confirm(result.error)) return;
+                    const published = await setLeagueStatus(league.id, "active", true);
+                    setMessage(published.ok ? "This tournament is now public." : published.error);
+                    return;
+                  }
+                  setMessage(result.ok ? "This tournament is now public." : result.error);
+                })
+              }
+              className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-on-primary disabled:opacity-50"
+            >
+              Make public
+            </button>
+          )}
+          {league.status === "active" ? (
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() =>
+                startTransition(async () => {
+                  const result = await setLeagueStatus(league.id, "archived", false);
+                  if (!result.ok && result.needsConfirmation) {
+                    if (!window.confirm(result.error)) return;
+                    const archived = await setLeagueStatus(league.id, "archived", true);
+                    setMessage(archived.ok ? "Tournament archived. Its data was kept." : archived.error);
+                    return;
+                  }
+                  setMessage(result.ok ? "Tournament archived." : result.error);
+                })
+              }
+              className="rounded-md border border-error/50 px-4 py-2 text-sm font-semibold text-error disabled:opacity-50"
+            >
+              Archive tournament
+            </button>
+          ) : null}
         </div>
 
         <form

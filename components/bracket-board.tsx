@@ -83,6 +83,7 @@ export function BracketBoard({
     setMessage(null);
     startTransition(async () => {
       const result = await saveBracketPick({
+        leagueId: league.id,
         selections: predicted.cleanedSelections,
         championTeamId: predicted.cleanedSelections[champion.id] ?? null,
       });

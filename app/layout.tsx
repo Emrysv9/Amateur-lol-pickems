@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { Geist, Rajdhani } from "next/font/google";
 import { Header } from "@/components/header";
 import { getCurrentProfile, isAdmin } from "@/lib/auth";
-import { getActiveLeague } from "@/lib/data";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -28,10 +27,7 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const [profile, league] = await Promise.all([
-    getCurrentProfile(),
-    getActiveLeague(),
-  ]);
+  const profile = await getCurrentProfile();
   const admin = isAdmin(profile);
 
   return (
@@ -40,7 +36,7 @@ export default async function RootLayout({
         className={`${geistSans.variable} ${rajdhani.variable} antialiased min-h-screen text-foreground`}
         suppressHydrationWarning
       >
-        <Header profile={profile} isAdmin={admin} leagueName={league?.name} />
+        <Header profile={profile} isAdmin={admin} />
         <main className="w-full px-4 pb-16 pt-6 pr-6 sm:px-6 sm:pr-8 lg:px-10 lg:pr-14 xl:px-12 xl:pr-16">
           {children}
         </main>

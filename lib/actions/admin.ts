@@ -12,13 +12,9 @@ import {
   validateBracket,
   withTeams,
 } from "@/lib/bracket/engine";
-import {
-  getActiveLeague,
-  getLeagueById,
-  getLeagueMatches,
-  getLeagueTeams,
-} from "@/lib/data";
+import { getLeagueById, getLeagueMatches, getLeagueTeams } from "@/lib/data";
 import { easternLocalToIso, slugify } from "@/lib/eastern-time";
+import { archivedWriteError, publishFields } from "@/lib/tournaments/lifecycle";
 import { scorePick } from "@/lib/scoring";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Match, PickRow, Team } from "@/lib/types";
@@ -36,7 +32,14 @@ async function requireAdmin() {
 function revalidateLeague() {
   revalidatePath("/");
   revalidatePath("/admin");
+  revalidatePath("/tournaments");
+  revalidatePath("/archives");
   revalidatePath("/leaderboard");
+}
+
+function blockArchived(league: { status: string }): ActionResult | null {
+  const message = archivedWriteError(league.status);
+  return message ? { ok: false, error: message } : null;
 }
 
 async function clearLaterRounds(admin: ReturnType<typeof createAdminClient>, leagueId: string) {
@@ -74,6 +77,8 @@ export async function setMatchWinner(
 
   const league = await getLeagueById(leagueId);
   if (!league) return { ok: false as const, error: "League not found." };
+  const archived = blockArchived(league);
+  if (archived) return archived;
 
   const matches = (await getLeagueMatches(league.id)).map((match) => fromDbMatch(match));
   const result = commitResult(matches, matchId, winnerId, confirmDownstream);
@@ -102,12 +107,10 @@ export async function setMatchWinner(
   });
   if (error) return { ok: false as const, error: error.message };
 
-  if (league.is_active && league.status !== "draft") await recalculateStandings(league.id);
+  if (league.status === "active") await recalculateStandings(league.id);
   revalidatePath("/admin");
-  if (league.is_active && league.status !== "draft") {
-    revalidatePath("/");
-    revalidatePath("/leaderboard");
-  }
+  revalidatePath(`/tournaments/${league.slug}`);
+  revalidatePath(`/tournaments/${league.slug}/leaderboard`);
   return { ok: true as const };
 }
 
@@ -116,6 +119,8 @@ export async function setSubmissionsLocked(leagueId: string, locked: boolean) {
   if (!gate.ok) return gate;
   const league = await getLeagueById(leagueId);
   if (!league) return { ok: false as const, error: "League not found." };
+  const archived = blockArchived(league);
+  if (archived) return archived;
 
   const admin = createAdminClient();
   const { error } = await admin
@@ -142,6 +147,8 @@ export async function updateScoring(
   if (!gate.ok) return gate;
   const league = await getLeagueById(leagueId);
   if (!league) return { ok: false as const, error: "League not found." };
+  const archived = blockArchived(league);
+  if (archived) return archived;
 
   const admin = createAdminClient();
   const { error } = await admin.from("leagues").update(values).eq("id", league.id);
@@ -164,6 +171,8 @@ export async function updateLeagueDetails(input: {
   if (!gate.ok) return gate;
   const league = await getLeagueById(input.leagueId);
   if (!league) return { ok: false, error: "League not found." };
+  const archived = blockArchived(league);
+  if (archived) return archived;
 
   const name = input.name.trim();
   if (!name) return { ok: false, error: "League name is required." };
@@ -203,6 +212,8 @@ export async function updateTeams(
   if (!gate.ok) return gate;
   const league = await getLeagueById(leagueId);
   if (!league) return { ok: false, error: "League not found." };
+  const archived = blockArchived(league);
+  if (archived) return archived;
 
   const expected = rows.length;
   const seeds = new Set(rows.map((row) => row.seed));
@@ -253,6 +264,8 @@ export async function uploadTeamLogo(formData: FormData): Promise<ActionResult> 
   if (!gate.ok) return gate;
   const league = await getLeagueById(String(formData.get("leagueId") ?? ""));
   if (!league) return { ok: false, error: "League not found." };
+  const archived = blockArchived(league);
+  if (archived) return archived;
 
   const teamId = String(formData.get("teamId") ?? "");
   const file = formData.get("file");
@@ -298,6 +311,8 @@ export async function removeTeamLogo(leagueId: string, teamId: string): Promise<
   if (!gate.ok) return gate;
   const league = await getLeagueById(leagueId);
   if (!league) return { ok: false, error: "League not found." };
+  const archived = blockArchived(league);
+  if (archived) return archived;
 
   const admin = createAdminClient();
   await removeStoredLogos(admin, league.id, teamId);
@@ -320,6 +335,8 @@ export async function applySeededQuarterfinals(
   if (!gate.ok) return gate;
   const league = await getLeagueById(leagueId);
   if (!league) return { ok: false, error: "League not found." };
+  const archived = blockArchived(league);
+  if (archived) return archived;
   const adminCount = createAdminClient();
   const { count } = await adminCount
     .from("picks")
@@ -395,6 +412,8 @@ export async function updateQuarterfinals(
   if (!gate.ok) return gate;
   const league = await getLeagueById(leagueId);
   if (!league) return { ok: false, error: "League not found." };
+  const archived = blockArchived(league);
+  if (archived) return archived;
   const counted = createAdminClient();
   const { count } = await counted
     .from("picks")
@@ -445,20 +464,12 @@ export async function updateQuarterfinals(
 export async function setActiveLeague(leagueId: string): Promise<ActionResult> {
   const gate = await requireAdmin();
   if (!gate.ok) return gate;
+  const league = await getLeagueById(leagueId);
+  if (!league) return { ok: false, error: "League not found." };
   const admin = createAdminClient();
-  const { error: offError } = await admin
-    .from("leagues")
-    .update({ is_active: false, status: "archived" })
-    .eq("is_active", true)
-    .neq("id", leagueId);
-  if (offError) return { ok: false, error: offError.message };
   const { error } = await admin
     .from("leagues")
-    .update({
-      is_active: true,
-      status: "active",
-      published_at: new Date().toISOString(),
-    })
+    .update(publishFields(league.published_at, new Date().toISOString()))
     .eq("id", leagueId);
   if (error) return { ok: false, error: error.message };
   revalidateLeague();
@@ -546,6 +557,8 @@ export async function resetLeague(input: {
 
   const league = await getLeagueById(input.leagueId);
   if (!league) return { ok: false, error: "League not found." };
+  const archived = blockArchived(league);
+  if (archived) return archived;
 
   const admin = createAdminClient();
 
@@ -616,11 +629,10 @@ export async function resetLeague(input: {
   return { ok: true };
 }
 
-export async function recalculateStandings(leagueId?: string) {
-  const league = leagueId
-    ? await getLeagueById(leagueId)
-    : await getActiveLeague();
+export async function recalculateStandings(leagueId: string) {
+  const league = await getLeagueById(leagueId);
   if (!league) return { ok: false as const, error: "League not found." };
+  if (league.status === "archived") return { ok: true as const };
 
   const matches = await getLeagueMatches(league.id);
   const admin = createAdminClient();

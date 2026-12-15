@@ -1,20 +1,9 @@
-import { LeaderboardTable } from "@/components/leaderboard-table";
-import { getActiveLeague, getLeaderboard, getLeagueMatches } from "@/lib/data";
-import { decidedPredictionCount } from "@/lib/scoring";
-import { isLeagueLocked } from "@/lib/types";
+import { redirect } from "next/navigation";
+import { getLeaguesByStatus } from "@/lib/data";
+import { legacyPath } from "@/lib/tournaments/lifecycle";
 
-export default async function LeaderboardPage() {
-  const league = await getActiveLeague();
-  const [rows, matches] = league
-    ? await Promise.all([getLeaderboard(league), getLeagueMatches(league.id)])
-    : [[], []];
-
-  return (
-    <LeaderboardTable
-      league={league}
-      rows={rows}
-      decidedCount={decidedPredictionCount(matches)}
-      locked={league ? isLeagueLocked(league) : false}
-    />
-  );
+export default async function LeaderboardRedirectPage() {
+  const active = await getLeaguesByStatus("active");
+  const target = legacyPath(active, "leaderboard");
+  redirect(target ?? "/tournaments");
 }

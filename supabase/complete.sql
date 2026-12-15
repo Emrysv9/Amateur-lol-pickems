@@ -571,3 +571,52 @@ revoke all on function public.save_bracket_matches(uuid, jsonb, boolean) from au
 grant execute on function public.save_bracket_matches(uuid, jsonb, boolean) to service_role;
 
 commit;
+
+-- ---------------------------------------------------------------------------
+-- Multiple active tournaments (also in migrations/005_multiple_active_tournaments.sql)
+-- Does not update existing league rows.
+-- ---------------------------------------------------------------------------
+
+begin;
+
+alter table public.leagues add column if not exists archived_at timestamptz;
+
+drop policy if exists "Users can insert their own picks" on public.picks;
+create policy "Users can insert their own picks"
+  on public.picks for insert
+  with check (
+    auth.uid() = user_id
+    and exists (
+      select 1 from public.leagues l
+      where l.id = league_id
+        and l.status = 'active'
+        and l.submissions_locked = false
+        and (l.lock_at is null or l.lock_at > now())
+    )
+  );
+
+drop policy if exists "Users can update their own picks while unlocked" on public.picks;
+create policy "Users can update their own picks while unlocked"
+  on public.picks for update
+  using (
+    auth.uid() = user_id
+    and exists (
+      select 1 from public.leagues l
+      where l.id = league_id
+        and l.status = 'active'
+        and l.submissions_locked = false
+        and (l.lock_at is null or l.lock_at > now())
+    )
+  )
+  with check (
+    auth.uid() = user_id
+    and exists (
+      select 1 from public.leagues l
+      where l.id = league_id
+        and l.status = 'active'
+        and l.submissions_locked = false
+        and (l.lock_at is null or l.lock_at > now())
+    )
+  );
+
+commit;

@@ -3,19 +3,22 @@
 import { revalidatePath } from "next/cache";
 import { getCurrentProfile } from "@/lib/auth";
 import { fromDbMatch, predictionProgress } from "@/lib/bracket/engine";
-import { getActiveLeague, getLeagueMatches, getUserPick } from "@/lib/data";
+import { getLeagueById, getLeagueMatches, getUserPick } from "@/lib/data";
 import { createClient } from "@/lib/supabase/server";
 import { isLeagueLocked } from "@/lib/types";
 
 export async function saveBracketPick(input: {
+  leagueId: string;
   selections: Record<string, string>;
   championTeamId: string | null;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   const profile = await getCurrentProfile();
   if (!profile) return { ok: false, error: "Sign in with Discord to submit a bracket." };
 
-  const league = await getActiveLeague();
-  if (!league) return { ok: false, error: "No active league is configured yet." };
+  const league = await getLeagueById(input.leagueId);
+  if (!league || league.status !== "active") {
+    return { ok: false, error: "This tournament is not open for predictions." };
+  }
   if (isLeagueLocked(league)) {
     return { ok: false, error: "Predictions are locked." };
   }
@@ -49,6 +52,8 @@ export async function saveBracketPick(input: {
   if (error) return { ok: false, error: error.message };
 
   revalidatePath("/");
-  revalidatePath("/leaderboard");
+  revalidatePath("/tournaments");
+  revalidatePath(`/tournaments/${league.slug}`);
+  revalidatePath(`/tournaments/${league.slug}/leaderboard`);
   return { ok: true };
 }

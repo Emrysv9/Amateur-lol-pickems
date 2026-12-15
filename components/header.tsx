@@ -5,11 +5,9 @@ import { LoginButton } from "@/components/login-button";
 export function Header({
   profile,
   isAdmin,
-  leagueName,
 }: {
   profile: Profile | null;
   isAdmin: boolean;
-  leagueName?: string | null;
 }) {
   return (
     <header className="sticky top-0 z-20 border-b border-border/80 bg-background/80 backdrop-blur">
@@ -22,11 +20,11 @@ export function Header({
             </span>
           </Link>
           <nav className="hidden items-center gap-5 text-sm text-muted sm:flex">
-            <Link href="/" className="hover:text-primary">
-              {leagueName ?? "Bracket"}
+            <Link href="/tournaments" className="hover:text-primary">
+              Tournaments
             </Link>
-            <Link href="/leaderboard" className="hover:text-primary">
-              Leaderboard
+            <Link href="/archives" className="hover:text-primary">
+              Archives
             </Link>
             {isAdmin ? (
               <Link href="/admin" className="hover:text-primary">
@@ -70,11 +68,11 @@ export function Header({
         </div>
       </div>
       <nav className="mx-auto flex w-full gap-4 px-4 pb-3 text-sm text-muted sm:hidden">
-        <Link href="/" className="hover:text-primary">
-          Bracket
+        <Link href="/tournaments" className="hover:text-primary">
+          Tournaments
         </Link>
-        <Link href="/leaderboard" className="hover:text-primary">
-          Leaderboard
+        <Link href="/archives" className="hover:text-primary">
+          Archives
         </Link>
         {isAdmin ? (
           <Link href="/admin" className="hover:text-primary">

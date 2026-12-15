@@ -6,12 +6,15 @@ export function LeaderboardTable({
   rows,
   decidedCount,
   locked,
+  hrefBase,
 }: {
   league: League | null;
   rows: StandingRow[];
   decidedCount: number;
   locked: boolean;
+  hrefBase?: string;
 }) {
+  const base = hrefBase ?? (league ? `/tournaments/${league.slug}` : "");
   const leader = rows[0] ?? null;
 
   return (
@@ -37,6 +40,7 @@ export function LeaderboardTable({
         decidedCount={decidedCount}
         empty={rows.length === 0}
         locked={locked}
+        hrefBase={base}
       />
 
       <div className="grid gap-3 sm:grid-cols-2">
@@ -45,12 +49,14 @@ export function LeaderboardTable({
           row={rows[1] ?? null}
           decidedCount={decidedCount}
           locked={locked}
+          hrefBase={base}
         />
         <PodiumCard
           place={3}
           row={rows[2] ?? null}
           decidedCount={decidedCount}
           locked={locked}
+          hrefBase={base}
         />
       </div>
 
@@ -82,6 +88,7 @@ export function LeaderboardTable({
                 decidedCount={decidedCount}
                 highlight={row.rank <= 3}
                 locked={locked}
+                hrefBase={base}
               />
             ))}
           </ol>
@@ -96,11 +103,13 @@ function PodiumCard({
   row,
   decidedCount,
   locked,
+  hrefBase,
 }: {
   place: 2 | 3;
   row: StandingRow | null;
   decidedCount: number;
   locked: boolean;
+  hrefBase: string;
 }) {
   const medal = medalForRank(place)!;
   return (
@@ -120,7 +129,7 @@ function PodiumCard({
           {place === 2 ? "2nd · Silver" : "3rd · Bronze"}
         </p>
         <p className="truncate font-display text-xl font-semibold uppercase leading-tight">
-          <PlayerName row={row} locked={locked} />
+          <PlayerName row={row} locked={locked} hrefBase={hrefBase} />
         </p>
       </div>
       <div className="text-right">
@@ -142,11 +151,13 @@ function FeaturedLeader({
   decidedCount,
   empty,
   locked,
+  hrefBase,
 }: {
   leader: StandingRow | null;
   decidedCount: number;
   empty: boolean;
   locked: boolean;
+  hrefBase: string;
 }) {
   return (
     <section className="relative overflow-hidden rounded-xl border border-medal-gold/35 bg-surface">
@@ -170,7 +181,7 @@ function FeaturedLeader({
             Current leader
           </p>
           <h2 className="font-display truncate text-3xl font-semibold uppercase leading-none sm:text-4xl">
-            {empty ? "Awaiting entries" : <PlayerName row={leader} locked={locked} />}
+            {empty ? "Awaiting entries" : <PlayerName row={leader} locked={locked} hrefBase={hrefBase} />}
           </h2>
           <p className="mt-1 text-sm text-muted">
             {empty
@@ -204,11 +215,13 @@ function LeaderboardRow({
   decidedCount,
   highlight,
   locked,
+  hrefBase,
 }: {
   row: StandingRow;
   decidedCount: number;
   highlight: boolean;
   locked: boolean;
+  hrefBase: string;
 }) {
   const medal = medalForRank(row.rank);
   return (
@@ -229,7 +242,7 @@ function LeaderboardRow({
         />
         <div className="min-w-0">
           <p className="truncate font-medium leading-tight">
-            <PlayerName row={row} locked={locked} />
+            <PlayerName row={row} locked={locked} hrefBase={hrefBase} />
           </p>
           {medal ? (
             <p className={`text-[10px] font-semibold uppercase tracking-wider ${medal.text}`}>
@@ -263,15 +276,17 @@ function LeaderboardRow({
 function PlayerName({
   row,
   locked,
+  hrefBase,
 }: {
   row: StandingRow | null;
   locked: boolean;
+  hrefBase: string;
 }) {
   if (!row) return "Open slot";
-  if (!locked) return row.username;
+  if (!locked || !hrefBase) return row.username;
   return (
     <Link
-      href={`/leaderboard/${row.user_id}`}
+      href={`${hrefBase}/leaderboard/${row.user_id}`}
       className="hover:text-primary hover:underline"
     >
       {row.username}

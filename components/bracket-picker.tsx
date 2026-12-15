@@ -129,6 +129,7 @@ function LegacyBracketPicker({
     setMessage(null);
     startTransition(async () => {
       const result = await saveBracketPick({
+        leagueId: league.id,
         selections,
         championTeamId: championId,
       });

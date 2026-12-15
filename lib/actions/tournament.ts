@@ -19,6 +19,7 @@ import {
 } from "@/lib/bracket/engine";
 import { getLeagueById, getLeagueMatches, getLeagueTeams } from "@/lib/data";
 import { easternLocalToIso, slugify } from "@/lib/eastern-time";
+import { archiveFields, archivedWriteError, publishFields, restoreFields } from "@/lib/tournaments/lifecycle";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { League, Match } from "@/lib/types";
 
@@ -36,10 +37,19 @@ async function requireLeague(leagueId: string) {
 
 function touch(league: League) {
   revalidatePath("/admin");
-  if (league.is_active && league.status !== "draft") {
-    revalidatePath("/");
-    revalidatePath("/leaderboard");
-  }
+  revalidatePath("/tournaments");
+  revalidatePath("/archives");
+  revalidatePath("/");
+  revalidatePath(`/tournaments/${league.slug}`);
+  revalidatePath(`/tournaments/${league.slug}/leaderboard`);
+}
+
+async function requireWritableLeague(leagueId: string) {
+  const gate = await requireLeague(leagueId);
+  if (!gate.ok) return gate;
+  const blocked = archivedWriteError(gate.league.status);
+  if (blocked) return { ok: false as const, error: blocked };
+  return gate;
 }
 
 async function pickCount(leagueId: string) {
@@ -141,7 +151,7 @@ export async function regenerateBracket(input: {
   seriesFormat: SeriesFormat;
   confirm: string | null;
 }): Promise<ActionResult> {
-  const gate = await requireLeague(input.leagueId);
+  const gate = await requireWritableLeague(input.leagueId);
   if (!gate.ok) return gate;
   if (![4, 8, 16].includes(input.teamCount)) {
     return { ok: false, error: "Team count must be 4, 8, or 16." };
@@ -210,7 +220,7 @@ export async function updateOpeningMatchups(input: {
   confirm: string | null;
   pairings: Array<{ matchId: string; teamAId: string; teamBId: string }>;
 }): Promise<ActionResult> {
-  const gate = await requireLeague(input.leagueId);
+  const gate = await requireWritableLeague(input.leagueId);
   if (!gate.ok) return gate;
   const graph = asGraph(await getLeagueMatches(gate.league.id));
   const openings = openingMatchIds(graph);
@@ -287,7 +297,7 @@ export async function updateMatchSettings(input: {
     scheduledAtLocal?: string;
   }>;
 }): Promise<ActionResult> {
-  const gate = await requireLeague(input.leagueId);
+  const gate = await requireWritableLeague(input.leagueId);
   if (!gate.ok) return gate;
   const graph = asGraph(await getLeagueMatches(gate.league.id));
   const byId = new Map(input.rows.map((row) => [row.matchId, row]));
@@ -328,7 +338,7 @@ export async function saveProgression(input: {
     loserNextSlot: "a" | "b" | null;
   }>;
 }): Promise<ActionResult> {
-  const gate = await requireLeague(input.leagueId);
+  const gate = await requireWritableLeague(input.leagueId);
   if (!gate.ok) return gate;
   const graph = asGraph(await getLeagueMatches(gate.league.id));
   const known = new Set(graph.map((match) => match.id));
@@ -371,7 +381,7 @@ export async function setManualParticipants(input: {
   teamBId: string | null;
   confirm: string | null;
 }): Promise<ActionResult> {
-  const gate = await requireLeague(input.leagueId);
+  const gate = await requireWritableLeague(input.leagueId);
   if (!gate.ok) return gate;
   const teams = new Set((await getLeagueTeams(gate.league.id)).map((team) => team.id));
   for (const teamId of [input.teamAId, input.teamBId]) {
@@ -419,7 +429,7 @@ export async function setManualParticipants(input: {
 }
 
 export async function addTeam(leagueId: string, name: string): Promise<ActionResult> {
-  const gate = await requireLeague(leagueId);
+  const gate = await requireWritableLeague(leagueId);
   if (!gate.ok) return gate;
   if (gate.league.status !== "draft") {
     return { ok: false, error: "Add teams before the tournament is published." };
@@ -439,7 +449,7 @@ export async function addTeam(leagueId: string, name: string): Promise<ActionRes
 }
 
 export async function removeTeam(leagueId: string, teamId: string): Promise<ActionResult> {
-  const gate = await requireLeague(leagueId);
+  const gate = await requireWritableLeague(leagueId);
   if (!gate.ok) return gate;
   if (gate.league.status !== "draft") {
     return { ok: false, error: "Remove teams before the tournament is published." };
@@ -469,42 +479,26 @@ export async function setLeagueStatus(
       ok: false,
       needsConfirmation: true,
       error:
-        status === "active"
-          ? "Publishing this tournament will replace the current public tournament. Predictions already saved on either tournament stay."
-          : `Change this tournament to ${status}? Predictions stay in the database.`,
+        status === "archived"
+          ? `Archive ${gate.league.name}? It leaves the active list and becomes read-only. Teams, results, predictions, and scores stay.`
+          : gate.league.status === "archived"
+            ? `Restore ${gate.league.name}? It becomes active again. Predictions stay locked and scores are not changed.`
+            : `Publish ${gate.league.name}? Other active tournaments stay active. Predictions already saved stay.`,
     };
   }
 
   const admin = createAdminClient();
-  if (status === "active") {
-    const { error: offError } = await admin
-      .from("leagues")
-      .update({ is_active: false, status: "archived" })
-      .eq("is_active", true)
-      .neq("id", leagueId);
-    if (offError) return { ok: false, error: offError.message };
-    const { error } = await admin
-      .from("leagues")
-      .update({
-        status: "active",
-        is_active: true,
-        published_at: gate.league.published_at ?? new Date().toISOString(),
-      })
-      .eq("id", leagueId);
-    if (error) return { ok: false, error: error.message };
-    revalidatePath("/");
-    revalidatePath("/admin");
-    revalidatePath("/leaderboard");
-    return { ok: true };
-  }
-
-  const { error } = await admin
-    .from("leagues")
-    .update({ status, is_active: false })
-    .eq("id", leagueId);
+  const now = new Date().toISOString();
+  const fields =
+    status === "archived"
+      ? archiveFields(now)
+      : gate.league.status === "archived"
+        ? restoreFields()
+        : status === "active"
+          ? publishFields(gate.league.published_at, now)
+          : { status, is_active: false };
+  const { error } = await admin.from("leagues").update(fields).eq("id", leagueId);
   if (error) return { ok: false, error: error.message };
-  revalidatePath("/");
-  revalidatePath("/admin");
-  revalidatePath("/leaderboard");
+  touch(gate.league);
   return { ok: true };
 }

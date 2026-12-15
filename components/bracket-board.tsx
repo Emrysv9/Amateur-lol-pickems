@@ -58,6 +58,7 @@ export function BracketBoard({
     () => new Map(layout.boxes.map((box) => [box.id, box])),
     [layout.boxes],
   );
+  const filled = Object.keys(predicted.cleanedSelections).length;
   const champion = championshipMatch(graph);
   const championId =
     mode === "official"
@@ -98,6 +99,8 @@ export function BracketBoard({
           locked={locked}
           signedIn={signedIn}
           savedOnce={savedOnce}
+          filled={filled}
+          total={graph.length}
         />
       ) : (
         <p className="text-xs uppercase tracking-[0.2em] text-muted">
@@ -215,7 +218,7 @@ export function BracketBoard({
             <button
               type="button"
               onClick={submit}
-              disabled={pending}
+              disabled={pending || filled !== graph.length}
               className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-on-primary transition hover:bg-highlight disabled:opacity-60"
             >
               {pending ? "Saving…" : savedOnce ? "Save changes" : "Save bracket"}
@@ -233,11 +236,15 @@ function StatusLine({
   locked,
   signedIn,
   savedOnce,
+  filled,
+  total,
 }: {
   viewingName?: string | null;
   locked: boolean;
   signedIn: boolean;
   savedOnce: boolean;
+  filled: number;
+  total: number;
 }) {
   if (viewingName) {
     return (
@@ -249,7 +256,7 @@ function StatusLine({
   if (locked) {
     return (
       <div className="rounded-xl border border-primary/40 bg-primary/10 px-4 py-3 text-sm font-medium text-primary">
-        Predictions are locked.
+        Predictions are locked. Your original picks stay, even when the official results differ.
       </div>
     );
   }
@@ -257,8 +264,9 @@ function StatusLine({
   return (
     <p className="text-sm text-muted">
       {savedOnce
-        ? "Your bracket is saved. A team you drop from the upper bracket moves into the lower bracket in this prediction only."
-        : "Pick every series. Upper-bracket losses advance into the lower bracket inside your prediction."}
+        ? "Your bracket is saved. Changing an earlier pick rebuilds the matches after it."
+        : "Pick the whole bracket before play starts."}{" "}
+      {filled} of {total} matches selected.
     </p>
   );
 }

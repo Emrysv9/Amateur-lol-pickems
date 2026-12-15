@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { getCurrentProfile } from "@/lib/auth";
-import { championshipMatch, fromDbMatch, predictBracket } from "@/lib/bracket/engine";
+import { fromDbMatch, predictionProgress } from "@/lib/bracket/engine";
 import { getActiveLeague, getLeagueMatches, getUserPick } from "@/lib/data";
 import { createClient } from "@/lib/supabase/server";
 import { isLeagueLocked } from "@/lib/types";
@@ -21,19 +21,17 @@ export async function saveBracketPick(input: {
   }
 
   const matches = (await getLeagueMatches(league.id)).map((match) => fromDbMatch(match));
-  const predicted = predictBracket(matches, input.selections);
-  const unfinished = matches.filter((match) => {
-    const slot = predicted.slots.get(match.id);
-    return slot?.teamAId && slot.teamBId && !predicted.cleanedSelections[match.id];
-  });
-  if (unfinished.length > 0) {
-    return { ok: false, error: "Pick a winner for every match." };
+  const progress = predictionProgress(matches, input.selections);
+  if (!progress.complete || !progress.championTeamId) {
+    return {
+      ok: false,
+      error: `Pick a winner for every match before saving. ${progress.filled} of ${progress.total} are filled.`,
+    };
   }
-  const final = championshipMatch(matches);
-  const championTeamId = final ? predicted.cleanedSelections[final.id] ?? null : null;
-  if (!final || !championTeamId || championTeamId !== input.championTeamId) {
+  if (progress.championTeamId !== input.championTeamId) {
     return { ok: false, error: "Pick a finals winner and champion." };
   }
+  const championTeamId = progress.championTeamId;
 
   const supabase = await createClient();
   const existing = await getUserPick(league.id, profile.id);
@@ -41,7 +39,7 @@ export async function saveBracketPick(input: {
     league_id: league.id,
     user_id: profile.id,
     champion_team_id: championTeamId,
-    selections: predicted.cleanedSelections,
+    selections: progress.predicted.cleanedSelections,
     submitted_at: existing?.submitted_at ?? new Date().toISOString(),
   };
 

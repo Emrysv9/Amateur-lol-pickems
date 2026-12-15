@@ -365,6 +365,22 @@ export function predictBracket(
   return { slots: resolved, cleanedSelections };
 }
 
+export function predictionProgress(matches: GraphMatch[], selections: Record<string, string>) {
+  const predicted = predictBracket(matches, selections);
+  const missing = matches
+    .filter((match) => !predicted.cleanedSelections[match.id])
+    .map((match) => match.id);
+  const champion = championshipMatch(matches);
+  return {
+    predicted,
+    filled: matches.length - missing.length,
+    total: matches.length,
+    missing,
+    championTeamId: champion ? predicted.cleanedSelections[champion.id] ?? null : null,
+    complete: missing.length === 0 && Boolean(champion),
+  };
+}
+
 export function validateBracket(matches: GraphMatch[]): BracketIssue[] {
   const issues: BracketIssue[] = [];
   const byId = new Map<string, GraphMatch>();

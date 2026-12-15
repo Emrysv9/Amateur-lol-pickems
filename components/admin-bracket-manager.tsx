@@ -22,7 +22,6 @@ import {
   type TournamentFormat,
 } from "@/lib/bracket/engine";
 import { BracketBoard } from "@/components/bracket-board";
-import { isoToEasternLocal } from "@/lib/eastern-time";
 import type { League, Match, Team } from "@/lib/types";
 
 const fieldClass =
@@ -123,10 +122,12 @@ export function AdminBracketManager({
   league,
   matches,
   teams,
+  section,
 }: {
   league: League;
   matches: Match[];
   teams: Team[];
+  section: "seeding" | "preview" | "results" | "advanced";
 }) {
   const [message, setMessage] = useState<string | null>(null);
   const [pendingResult, setPendingResult] = useState<{
@@ -150,9 +151,8 @@ export function AdminBracketManager({
     return teams.find((team) => team.id === id)?.name ?? "TBD";
   }
 
-  return (
-    <div className="space-y-8">
-      {message ? <p className="text-sm text-primary">{message}</p> : null}
+  if (section === "preview") {
+    return (
       <BracketBoard
         league={league}
         matches={matches}
@@ -162,109 +162,59 @@ export function AdminBracketManager({
         signedIn
         mode="official"
       />
+    );
+  }
 
-      <section className="rounded-2xl border border-border bg-surface p-6">
-        <h2 className="font-display text-xl font-semibold uppercase">Roster</h2>
-        <p className="mt-1 text-sm text-muted">
-          {league.status === "draft"
-            ? "Add or remove teams, then regenerate the bracket. This draft is not public."
-            : "Team names and seeds can change below. Adding or removing teams is limited to drafts."}
-        </p>
+  if (section === "seeding") {
+    return (
+      <div className="space-y-6 rounded-2xl border border-border bg-surface p-6">
+        {message ? <p className="text-sm text-primary">{message}</p> : null}
         {league.status === "draft" ? (
-          <div className="mt-4 flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={pending}
-              onClick={() =>
-                startTransition(async () => {
-                  const result = await addTeam(league.id, "");
-                  setMessage(result.ok ? "Team added. Regenerate the bracket to place them." : result.error);
-                })
-              }
-              className="rounded-md border border-primary/50 px-3 py-1.5 text-sm text-primary"
-            >
-              Add team
-            </button>
-            {teams.map((team) => (
+          <div>
+            <p className="text-sm text-muted">
+              Add or remove teams while this tournament is a draft, then rebuild the bracket from Advanced Settings.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
               <button
-                key={team.id}
                 type="button"
                 disabled={pending}
                 onClick={() =>
                   startTransition(async () => {
-                    const result = await removeTeam(league.id, team.id);
-                    setMessage(result.ok ? `${team.name} removed from the draft.` : result.error);
+                    const result = await addTeam(league.id, "");
+                    setMessage(result.ok ? "Team added. Rebuild the bracket to place them." : result.error);
                   })
                 }
-                className="rounded-md border border-border px-3 py-1.5 text-xs text-muted hover:text-error"
+                className="rounded-md border border-primary/50 px-3 py-1.5 text-sm text-primary"
               >
-                Remove {team.name}
+                Add team
               </button>
-            ))}
+              {teams.map((team) => (
+                <button
+                  key={team.id}
+                  type="button"
+                  disabled={pending}
+                  onClick={() =>
+                    startTransition(async () => {
+                      const result = await removeTeam(league.id, team.id);
+                      setMessage(result.ok ? `${team.name} removed from the draft.` : result.error);
+                    })
+                  }
+                  className="rounded-md border border-border px-3 py-1.5 text-xs text-muted hover:text-error"
+                >
+                  Remove {team.name}
+                </button>
+              ))}
+            </div>
           </div>
         ) : null}
-      </section>
-
-      <section className="rounded-2xl border border-border bg-surface p-6">
-        <h2 className="font-display text-xl font-semibold uppercase">Regenerate bracket</h2>
-        <p className="mt-1 text-sm text-muted">
-          Rebuilds match links from the current seeds. Saved predictions are kept and are not deleted.
-          {league.status !== "draft" ? " Type REGENERATE to confirm a published bracket." : ""}
-        </p>
+        <div>
+          <h3 className="font-display text-lg font-semibold uppercase">Opening matchups</h3>
+          <p className="mt-1 text-sm text-muted">
+            These are the first matches. Later rounds fill in from results.
+          </p>
+        </div>
         <form
-          className="mt-4 grid gap-3 sm:grid-cols-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const form = new FormData(event.currentTarget);
-            startTransition(async () => {
-              const result = await regenerateBracket({
-                leagueId: league.id,
-                format: String(form.get("format")) as TournamentFormat,
-                teamCount: Number(form.get("teamCount")),
-                seriesFormat: String(form.get("series")) as SeriesFormat,
-                confirm: String(form.get("confirm") ?? "") || null,
-              });
-              setMessage(result.ok ? "Bracket regenerated. Existing predictions were kept." : result.error);
-            });
-          }}
-        >
-          <label className="text-xs uppercase text-muted">
-            Format
-            <select name="format" defaultValue={league.format} className={fieldClass}>
-              <option value="single_elimination">Single elimination</option>
-              <option value="double_elimination">Double elimination</option>
-            </select>
-          </label>
-          <label className="text-xs uppercase text-muted">
-            Teams
-            <select name="teamCount" defaultValue={String(league.team_count)} className={fieldClass}>
-              <option value="4">4</option>
-              <option value="8">8</option>
-              <option value="16">16</option>
-            </select>
-          </label>
-          <label className="text-xs uppercase text-muted">
-            Series
-            <select name="series" defaultValue={league.default_series_format} className={fieldClass}>
-              <option value="bo1">BO1</option>
-              <option value="bo3">BO3</option>
-              <option value="bo5">BO5</option>
-            </select>
-          </label>
-          <label className="text-xs uppercase text-muted">
-            Confirmation
-            <input name="confirm" className={fieldClass} placeholder="REGENERATE" autoComplete="off" />
-          </label>
-          <button type="submit" disabled={pending} className="w-fit rounded-md bg-primary px-4 py-2 text-sm font-semibold text-on-primary">
-            Regenerate
-          </button>
-        </form>
-      </section>
-
-      <section className="rounded-2xl border border-border bg-surface p-6">
-        <h2 className="font-display text-xl font-semibold uppercase">Opening matchups</h2>
-        <form
-          className="mt-4 space-y-3"
+          className="space-y-3"
           onSubmit={(event) => {
             event.preventDefault();
             const form = new FormData(event.currentTarget);
@@ -302,10 +252,14 @@ export function AdminBracketManager({
             Save opening matchups
           </button>
         </form>
-      </section>
+      </div>
+    );
+  }
 
-      <section className="space-y-3">
-        <h2 className="font-display text-xl font-semibold uppercase">Results and series</h2>
+  if (section === "results") {
+    return (
+      <div className="space-y-3">
+        {message ? <p className="text-sm text-primary">{message}</p> : null}
         {pendingResult ? (
           <div className="rounded-xl border border-error/50 bg-error/10 p-4 text-sm">
             <p>{pendingResult.message}</p>
@@ -321,7 +275,7 @@ export function AdminBracketManager({
                     true,
                     { scoreA: pendingResult.scoreA, scoreB: pendingResult.scoreB },
                   );
-                  setMessage(result.ok ? "Result corrected. Downstream matches were cleared." : result.error);
+                  setMessage(result.ok ? "Result corrected. Predictions were not changed." : result.error);
                   if (result.ok) setPendingResult(null);
                 })
               }
@@ -330,160 +284,92 @@ export function AdminBracketManager({
             </button>
           </div>
         ) : null}
-        <form
-          className="space-y-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const form = new FormData(event.currentTarget);
-            startTransition(async () => {
-              const result = await updateMatchSettings({
-                leagueId: league.id,
-                rows: graph.map((match) => ({
-                  matchId: match.id,
-                  seriesFormat: String(form.get(`series-${match.id}`) ?? "bo3") as SeriesFormat,
-                  points: Number(form.get(`points-${match.id}`) ?? match.points ?? 0),
-                  scheduledAtLocal: String(form.get(`when-${match.id}`) ?? ""),
-                })),
-              });
-              setMessage(result.ok ? "Match settings saved." : result.error);
-            });
-          }}
-        >
-          {ordered.map((match) => (
-            <div key={match.id} className="rounded-xl border border-border bg-surface p-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="text-sm">
-                  <span className="text-muted">{matchLabel(match, graph)}</span>
-                  <span className="mx-2 text-muted">·</span>
+        {ordered.map((match) => {
+          const ready = Boolean(match.teamAId && match.teamBId);
+          return (
+            <form
+              key={match.id}
+              className="space-y-3 rounded-xl border border-border bg-surface p-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const form = new FormData(event.currentTarget);
+                const winnerId = String(form.get("winner") ?? "") || null;
+                const scoreA = numberOrNull(form.get("scoreA"));
+                const scoreB = numberOrNull(form.get("scoreB"));
+                startTransition(async () => {
+                  const result = await setMatchWinner(league.id, match.id, winnerId, false, {
+                    scoreA,
+                    scoreB,
+                  });
+                  if (!result.ok && "needsConfirmation" in result && result.needsConfirmation) {
+                    setPendingResult({ matchId: match.id, winnerId, scoreA, scoreB, message: result.error });
+                    return;
+                  }
+                  setPendingResult(null);
+                  setMessage(result.ok ? "Result saved. The bracket advanced. Predictions were not changed." : result.error);
+                });
+              }}
+            >
+              <div>
+                <p className="text-xs uppercase tracking-wide text-muted">{matchLabel(match, graph)}</p>
+                <p className="mt-1 text-sm">
                   {name(match.teamAId)} vs {name(match.teamBId)}
                 </p>
-                <div className="flex flex-wrap items-center gap-2">
+              </div>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <label className="text-xs uppercase text-muted">
+                  Team 1 score
                   <input
-                    name={`score-a-${match.id}`}
+                    name="scoreA"
                     type="number"
                     min={0}
                     defaultValue={match.scoreA ?? ""}
-                    aria-label="Score A"
-                    className="w-16 rounded-md border border-border bg-background/40 px-2 py-1 text-sm"
+                    disabled={!ready}
+                    className={fieldClass}
                   />
+                </label>
+                <label className="text-xs uppercase text-muted">
+                  Team 2 score
                   <input
-                    name={`score-b-${match.id}`}
+                    name="scoreB"
                     type="number"
                     min={0}
                     defaultValue={match.scoreB ?? ""}
-                    aria-label="Score B"
-                    className="w-16 rounded-md border border-border bg-background/40 px-2 py-1 text-sm"
+                    disabled={!ready}
+                    className={fieldClass}
                   />
-                  <select
-                    className="rounded-md border border-border bg-background/40 px-2 py-1 text-sm"
-                    defaultValue={match.winnerId ?? ""}
-                    disabled={pending}
-                    onChange={(event) => {
-                      const data = event.currentTarget.form
-                        ? new FormData(event.currentTarget.form)
-                        : null;
-                      const scoreA = numberOrNull(data?.get(`score-a-${match.id}`) ?? null);
-                      const scoreB = numberOrNull(data?.get(`score-b-${match.id}`) ?? null);
-                      const winnerId = event.target.value || null;
-                      startTransition(async () => {
-                        const result = await setMatchWinner(league.id, match.id, winnerId, false, {
-                          scoreA,
-                          scoreB,
-                        });
-                        if (!result.ok && "needsConfirmation" in result && result.needsConfirmation) {
-                          setPendingResult({
-                            matchId: match.id,
-                            winnerId,
-                            scoreA,
-                            scoreB,
-                            message: result.error,
-                          });
-                          return;
-                        }
-                        setPendingResult(null);
-                        setMessage(result.ok ? "Result saved. Predictions were not changed." : result.error);
-                      });
-                    }}
-                  >
+                </label>
+                <label className="text-xs uppercase text-muted">
+                  Winner
+                  <select name="winner" defaultValue={match.winnerId ?? ""} disabled={!ready || pending} className={fieldClass}>
                     <option value="">No winner yet</option>
                     {match.teamAId ? <option value={match.teamAId}>{name(match.teamAId)}</option> : null}
                     {match.teamBId ? <option value={match.teamBId}>{name(match.teamBId)}</option> : null}
                   </select>
-                </div>
+                </label>
               </div>
-              <div className="mt-3 grid gap-2 sm:grid-cols-3">
-                <select name={`series-${match.id}`} defaultValue={match.seriesFormat} className={fieldClass}>
-                  <option value="bo1">BO1</option>
-                  <option value="bo3">BO3</option>
-                  <option value="bo5">BO5</option>
-                </select>
-                <input name={`points-${match.id}`} type="number" defaultValue={match.points ?? 0} className={fieldClass} aria-label="Points" />
-                <input
-                  name={`when-${match.id}`}
-                  type="datetime-local"
-                  defaultValue={isoToEasternLocal(match.scheduledAt)}
-                  className={fieldClass}
-                  aria-label="Match time"
-                />
-              </div>
-            </div>
-          ))}
-          <button type="submit" disabled={pending} className="rounded-md border border-primary/50 px-4 py-2 text-sm text-primary">
-            Save series, points, and times
-          </button>
-        </form>
-      </section>
+              <button
+                type="submit"
+                disabled={pending || !ready}
+                className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-on-primary disabled:opacity-50"
+              >
+                Save Result
+              </button>
+            </form>
+          );
+        })}
+      </div>
+    );
+  }
 
-      <section className="rounded-2xl border border-border bg-surface p-6">
-        <h2 className="font-display text-xl font-semibold uppercase">Progression links</h2>
+  return (
+    <div className="space-y-8">
+      {message ? <p className="text-sm text-primary">{message}</p> : null}
+      <section>
+        <h2 className="font-display text-lg font-semibold uppercase">Regenerate bracket</h2>
         <p className="mt-1 text-sm text-muted">
-          Winner and loser destinations. Invalid cycles, duplicate slots, and elimination paths are rejected.
-          {legacy ? " This 8-team bracket has no loser links." : ""}
-        </p>
-        <form
-          className="mt-4 space-y-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const form = new FormData(event.currentTarget);
-            startTransition(async () => {
-              const result = await saveProgression({
-                leagueId: league.id,
-                confirm: String(form.get("confirm") ?? "") || null,
-                links: graph.map((match) => ({
-                  matchId: match.id,
-                  nextMatchId: String(form.get(`next-${match.id}`) ?? "") || null,
-                  nextSlot: slotValue(form.get(`next-slot-${match.id}`)),
-                  loserNextMatchId: String(form.get(`loser-${match.id}`) ?? "") || null,
-                  loserNextSlot: slotValue(form.get(`loser-slot-${match.id}`)),
-                })),
-              });
-              setMessage(result.ok ? "Progression saved." : result.error);
-            });
-          }}
-        >
-          {ordered.map((match) => (
-            <div key={match.id} className="grid gap-2 rounded-xl border border-border p-3 lg:grid-cols-[10rem_1fr_4rem_1fr_4rem]">
-              <p className="text-xs uppercase text-muted">{matchLabel(match, graph)}</p>
-              <MatchSelect name={`next-${match.id}`} matches={graph} current={match.nextMatchId} />
-              <SlotSelect name={`next-slot-${match.id}`} value={match.nextSlot} />
-              <MatchSelect name={`loser-${match.id}`} matches={graph} current={match.loserNextMatchId} />
-              <SlotSelect name={`loser-slot-${match.id}`} value={match.loserNextSlot} />
-            </div>
-          ))}
-          <label className="block text-xs uppercase text-muted">
-            Type APPLY if this tournament is published
-            <input name="confirm" className={fieldClass + " max-w-xs"} autoComplete="off" />
-          </label>
-          <button type="submit" disabled={pending} className="rounded-md border border-primary/50 px-4 py-2 text-sm text-primary">
-            Save progression
-          </button>
-        </form>
-      </section>
-
-      <section className="rounded-2xl border border-border bg-surface p-6">
-        <h2 className="font-display text-xl font-semibold uppercase">Manual participants</h2>
-        <p className="mt-1 text-sm text-muted">
-          Overrides who is in one match and stops automatic advancement from replacing them.
+          Builds a new bracket and its winner and loser links from the current seeds. Saved predictions are kept.
+          {league.status !== "draft" ? " Type REGENERATE to confirm a published bracket." : ""}
         </p>
         <form
           className="mt-4 grid gap-3 sm:grid-cols-2"
@@ -491,42 +377,197 @@ export function AdminBracketManager({
             event.preventDefault();
             const form = new FormData(event.currentTarget);
             startTransition(async () => {
-              const result = await setManualParticipants({
+              const result = await regenerateBracket({
                 leagueId: league.id,
-                matchId: String(form.get("matchId") ?? ""),
-                teamAId: String(form.get("teamA") ?? "") || null,
-                teamBId: String(form.get("teamB") ?? "") || null,
+                format: String(form.get("format")) as TournamentFormat,
+                teamCount: Number(form.get("teamCount")),
+                seriesFormat: String(form.get("series")) as SeriesFormat,
                 confirm: String(form.get("confirm") ?? "") || null,
               });
-              setMessage(result.ok ? "Participants overridden." : result.error);
+              setMessage(result.ok ? "Bracket regenerated. Existing predictions were kept." : result.error);
             });
           }}
         >
-          <label className="text-xs uppercase text-muted sm:col-span-2">
-            Match
-            <select name="matchId" className={fieldClass}>
-              {ordered.map((match) => (
-                <option key={match.id} value={match.id}>
-                  {matchLabel(match, graph)}
-                </option>
-              ))}
+          <label className="text-xs uppercase text-muted">
+            Format
+            <select name="format" defaultValue={league.format} className={fieldClass}>
+              <option value="single_elimination">Single elimination</option>
+              <option value="double_elimination">Double elimination</option>
             </select>
           </label>
-          <TeamSelect name="teamA" teams={teams} defaultValue={null} />
-          <TeamSelect name="teamB" teams={teams} defaultValue={null} />
-          <label className="text-xs uppercase text-muted sm:col-span-2">
-            Type APPLY if this tournament is published
-            <input name="confirm" className={fieldClass + " max-w-xs"} autoComplete="off" />
+          <label className="text-xs uppercase text-muted">
+            Teams
+            <select name="teamCount" defaultValue={String(league.team_count)} className={fieldClass}>
+              <option value="4">4</option>
+              <option value="8">8</option>
+              <option value="16">16</option>
+            </select>
           </label>
-          <button type="submit" disabled={pending} className="w-fit rounded-md border border-primary/50 px-4 py-2 text-sm text-primary">
-            Override participants
+          <label className="text-xs uppercase text-muted">
+            Default series
+            <select name="series" defaultValue={league.default_series_format} className={fieldClass}>
+              <option value="bo1">BO1</option>
+              <option value="bo3">BO3</option>
+              <option value="bo5">BO5</option>
+            </select>
+          </label>
+          <label className="text-xs uppercase text-muted">
+            Confirmation
+            <input name="confirm" className={fieldClass} placeholder="REGENERATE" autoComplete="off" />
+          </label>
+          <button type="submit" disabled={pending} className="w-fit rounded-md bg-primary px-4 py-2 text-sm font-semibold text-on-primary">
+            Regenerate
           </button>
         </form>
       </section>
+
+      <details className="rounded-xl border border-border p-4">
+        <summary className="cursor-pointer font-display text-lg font-semibold uppercase">
+          Advanced Bracket Settings
+        </summary>
+        <div className="mt-4 space-y-8">
+          <form
+            className="space-y-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const form = new FormData(event.currentTarget);
+              startTransition(async () => {
+                const result = await updateMatchSettings({
+                  leagueId: league.id,
+                  rows: graph.map((match) => ({
+                    matchId: match.id,
+                    seriesFormat: String(form.get(`series-${match.id}`) ?? "bo3") as SeriesFormat,
+                    points: Number(form.get(`points-${match.id}`) ?? match.points ?? 0),
+                  })),
+                });
+                setMessage(result.ok ? "Series formats and point values saved." : result.error);
+              });
+            }}
+          >
+            <div>
+              <h3 className="font-display text-base font-semibold uppercase">Series format and points</h3>
+              <p className="mt-1 text-sm text-muted">
+                Series length is the BO1, BO3, or BO5 setting. Points are the scoring weight for a correct pick,
+                filled in when the bracket is created. Match dates are not used for progression.
+              </p>
+            </div>
+            {ordered.map((match) => (
+              <div key={match.id} className="grid gap-2 sm:grid-cols-[1fr_8rem_6rem] sm:items-center">
+                <p className="text-sm text-muted">{matchLabel(match, graph)}</p>
+                <select name={`series-${match.id}`} defaultValue={match.seriesFormat} className={fieldClass}>
+                  <option value="bo1">BO1</option>
+                  <option value="bo3">BO3</option>
+                  <option value="bo5">BO5</option>
+                </select>
+                <input
+                  name={`points-${match.id}`}
+                  type="number"
+                  defaultValue={match.points ?? 0}
+                  aria-label={`${matchLabel(match, graph)} points`}
+                  className={fieldClass}
+                />
+              </div>
+            ))}
+            <button type="submit" disabled={pending} className="rounded-md border border-primary/50 px-4 py-2 text-sm text-primary">
+              Save series and points
+            </button>
+          </form>
+
+          <form
+            className="space-y-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const form = new FormData(event.currentTarget);
+              startTransition(async () => {
+                const result = await saveProgression({
+                  leagueId: league.id,
+                  confirm: String(form.get("confirm") ?? "") || null,
+                  links: graph.map((match) => ({
+                    matchId: match.id,
+                    nextMatchId: String(form.get(`next-${match.id}`) ?? "") || null,
+                    nextSlot: slotValue(form.get(`next-slot-${match.id}`)),
+                    loserNextMatchId: String(form.get(`loser-${match.id}`) ?? "") || null,
+                    loserNextSlot: slotValue(form.get(`loser-slot-${match.id}`)),
+                  })),
+                });
+                setMessage(result.ok ? "Progression saved." : result.error);
+              });
+            }}
+          >
+            <div>
+              <h3 className="font-display text-base font-semibold uppercase">Progression links</h3>
+              <p className="mt-1 text-sm text-muted">
+                Created automatically with the bracket. Change them only for a nonstandard structure.
+                Cycles, duplicate slots, and broken elimination paths are rejected.
+                {legacy ? " This 8-team bracket has no loser links." : ""}
+              </p>
+            </div>
+            {ordered.map((match) => (
+              <div key={match.id} className="grid gap-2 rounded-xl border border-border p-3 lg:grid-cols-[10rem_1fr_4rem_1fr_4rem]">
+                <p className="text-xs uppercase text-muted">{matchLabel(match, graph)}</p>
+                <MatchSelect name={`next-${match.id}`} matches={graph} current={match.nextMatchId} />
+                <SlotSelect name={`next-slot-${match.id}`} value={match.nextSlot} />
+                <MatchSelect name={`loser-${match.id}`} matches={graph} current={match.loserNextMatchId} />
+                <SlotSelect name={`loser-slot-${match.id}`} value={match.loserNextSlot} />
+              </div>
+            ))}
+            <label className="block text-xs uppercase text-muted">
+              Type APPLY if this tournament is published
+              <input name="confirm" className={fieldClass + " max-w-xs"} autoComplete="off" />
+            </label>
+            <button type="submit" disabled={pending} className="rounded-md border border-primary/50 px-4 py-2 text-sm text-primary">
+              Save progression
+            </button>
+          </form>
+
+          <form
+            className="grid gap-3 sm:grid-cols-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const form = new FormData(event.currentTarget);
+              startTransition(async () => {
+                const result = await setManualParticipants({
+                  leagueId: league.id,
+                  matchId: String(form.get("matchId") ?? ""),
+                  teamAId: String(form.get("teamA") ?? "") || null,
+                  teamBId: String(form.get("teamB") ?? "") || null,
+                  confirm: String(form.get("confirm") ?? "") || null,
+                });
+                setMessage(result.ok ? "Participants overridden." : result.error);
+              });
+            }}
+          >
+            <div className="sm:col-span-2">
+              <h3 className="font-display text-base font-semibold uppercase">Manual participants</h3>
+              <p className="mt-1 text-sm text-muted">
+                Overrides who is in one match and stops automatic advancement from replacing them.
+              </p>
+            </div>
+            <label className="text-xs uppercase text-muted sm:col-span-2">
+              Match
+              <select name="matchId" className={fieldClass}>
+                {ordered.map((match) => (
+                  <option key={match.id} value={match.id}>
+                    {matchLabel(match, graph)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <TeamSelect name="teamA" teams={teams} defaultValue={null} />
+            <TeamSelect name="teamB" teams={teams} defaultValue={null} />
+            <label className="text-xs uppercase text-muted sm:col-span-2">
+              Type APPLY if this tournament is published
+              <input name="confirm" className={fieldClass + " max-w-xs"} autoComplete="off" />
+            </label>
+            <button type="submit" disabled={pending} className="w-fit rounded-md border border-primary/50 px-4 py-2 text-sm text-primary">
+              Override participants
+            </button>
+          </form>
+        </div>
+      </details>
     </div>
   );
 }
-
 function TeamSelect({
   name,
   teams,

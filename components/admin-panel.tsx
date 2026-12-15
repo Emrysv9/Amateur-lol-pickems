@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -68,7 +68,7 @@ export function AdminPanel({
 
       <section className="rounded-2xl border border-border bg-surface p-6">
         <h2 className="font-display text-xl font-semibold uppercase">
-          Tournament
+          Tournament Settings
         </h2>
         <p className="mt-1 text-sm text-muted">
           Choosing a tournament here only opens it for editing. It does not change
@@ -177,14 +177,40 @@ export function AdminPanel({
             Save league details
           </button>
         </form>
+        <div className="mt-6 border-t border-border pt-4">
+          <p className="text-sm text-muted">
+            Locking makes every bracket read-only. Players keep the picks they already saved.
+          </p>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() =>
+              startTransition(async () => {
+                const result = await setSubmissionsLocked(league.id, !league.submissions_locked);
+                setMessage(
+                  result.ok
+                    ? league.submissions_locked
+                      ? "Predictions unlocked."
+                      : "Predictions are locked."
+                    : result.error,
+                );
+              })
+            }
+            className="mt-3 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-on-primary"
+          >
+            {league.submissions_locked ? "Unlock predictions" : "Lock predictions"}
+          </button>
+        </div>
       </section>
 
       <section className="rounded-2xl border border-border bg-surface p-6">
         <h2 className="font-display text-xl font-semibold uppercase">
-          Teams and seeds
+          Teams & Seeding
         </h2>
         <p className="mt-1 text-sm text-muted">
-          Seed 1 plays seed 8, 2 vs 7, 3 vs 6, 4 vs 5 after you apply pairings.
+          {legacy
+            ? "Seed 1 plays seed 8, 2 vs 7, 3 vs 6, and 4 vs 5 after you apply pairings."
+            : "Seeds fill the opening matches when the bracket is generated. Opening matchups can be rearranged below."}
         </p>
         <form
           className="mt-4 space-y-2"
@@ -382,9 +408,195 @@ export function AdminPanel({
         </form>
       </section>
       ) : (
-        <AdminBracketManager league={league} matches={matches} teams={teams} />
+        <AdminBracketManager league={league} matches={matches} teams={teams} section="seeding" />
       )}
 
+      {legacy ? null : (
+        <section className="rounded-2xl border border-border bg-surface p-6">
+          <h2 className="font-display text-xl font-semibold uppercase">Bracket Preview</h2>
+          <p className="mt-1 text-sm text-muted">
+            Official bracket. Player predictions are edited on the public page, not here.
+          </p>
+          <div className="mt-4">
+            <AdminBracketManager league={league} matches={matches} teams={teams} section="preview" />
+          </div>
+        </section>
+      )}
+
+      <section className="space-y-3">
+        <h2 className="font-display text-xl font-semibold uppercase">Match Results</h2>
+        <p className="text-sm text-muted">
+          Enter both scores and the winner, then save. The winner advances and the loser follows
+          the bracket. Saved predictions are not changed.
+        </p>
+        {legacy && pendingResult ? (
+          <div className="rounded-xl border border-error/50 bg-error/10 p-4 text-sm">
+            <p>{pendingResult.message}</p>
+            <button
+              type="button"
+              className="mt-3 rounded-md bg-error px-3 py-1.5 text-sm font-semibold"
+              onClick={() =>
+                startTransition(async () => {
+                  const result = await setMatchWinner(
+                    league.id,
+                    pendingResult.matchId,
+                    pendingResult.winnerId,
+                    true,
+                  );
+                  setMessage(result.ok ? "Result corrected. Predictions were not changed." : result.error);
+                  if (result.ok) setPendingResult(null);
+                })
+              }
+            >
+              Clear downstream results and save
+            </button>
+          </div>
+        ) : null}
+        {legacy ? (
+          rounds.map((round) => (
+            <div key={round.key} className="space-y-3">
+              <h3 className="font-display text-lg font-semibold uppercase">{round.label}</h3>
+              {matches
+                .filter((match) => match.round === round.key)
+                .sort((a, b) => a.slot - b.slot)
+                .map((match) => (
+                  <form
+                    key={match.id}
+                    className="space-y-3 rounded-xl border border-border bg-surface p-4"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const form = new FormData(event.currentTarget);
+                      const winnerId = String(form.get("winner") ?? "") || null;
+                      const scoreA = numberOrNull(form.get("scoreA"));
+                      const scoreB = numberOrNull(form.get("scoreB"));
+                      startTransition(async () => {
+                        const result = await setMatchWinner(league.id, match.id, winnerId, false, {
+                          scoreA,
+                          scoreB,
+                        });
+                        if (!result.ok && "needsConfirmation" in result && result.needsConfirmation) {
+                          setPendingResult({ matchId: match.id, winnerId, message: result.error });
+                          return;
+                        }
+                        setPendingResult(null);
+                        setMessage(result.ok ? "Result saved. Predictions were not changed." : result.error);
+                      });
+                    }}
+                  >
+                    <p className="text-sm">
+                      <span className="text-muted">{round.label}</span>
+                      <span className="mx-2 text-muted">·</span>
+                      {name(match.team_a_id)} vs {name(match.team_b_id)}
+                    </p>
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <label className="text-xs uppercase text-muted">
+                        Team 1 score
+                        <input
+                          name="scoreA"
+                          type="number"
+                          min={0}
+                          defaultValue={match.score_a ?? ""}
+                          className={fieldClass}
+                        />
+                      </label>
+                      <label className="text-xs uppercase text-muted">
+                        Team 2 score
+                        <input
+                          name="scoreB"
+                          type="number"
+                          min={0}
+                          defaultValue={match.score_b ?? ""}
+                          className={fieldClass}
+                        />
+                      </label>
+                      <label className="text-xs uppercase text-muted">
+                        Winner
+                        <select
+                          name="winner"
+                          defaultValue={match.winner_id ?? ""}
+                          disabled={!match.team_a_id || !match.team_b_id || pending}
+                          className={fieldClass}
+                        >
+                          <option value="">No winner yet</option>
+                          {match.team_a_id ? (
+                            <option value={match.team_a_id}>{name(match.team_a_id)}</option>
+                          ) : null}
+                          {match.team_b_id ? (
+                            <option value={match.team_b_id}>{name(match.team_b_id)}</option>
+                          ) : null}
+                        </select>
+                      </label>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={pending || !match.team_a_id || !match.team_b_id}
+                      className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-on-primary disabled:opacity-50"
+                    >
+                      Save Result
+                    </button>
+                  </form>
+                ))}
+            </div>
+          ))
+        ) : (
+          <AdminBracketManager league={league} matches={matches} teams={teams} section="results" />
+        )}
+      </section>
+
+      <details className="rounded-2xl border border-border bg-surface p-6">
+        <summary className="cursor-pointer font-display text-xl font-semibold uppercase">
+          Advanced Settings
+        </summary>
+        <div className="mt-6 space-y-8">
+          <section>
+            <h2 className="font-display text-lg font-semibold uppercase">Scoring</h2>
+            <p className="mt-1 text-sm text-muted">
+              These are the default point values. Individual series points are assigned when a
+              bracket is built and can be overridden for a nonstandard bracket.
+            </p>
+            <form
+              className="mt-4 grid gap-3 sm:grid-cols-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const form = new FormData(e.currentTarget);
+                startTransition(async () => {
+                  const result = await updateScoring(league.id, {
+                    points_quarterfinal: Number(form.get("qf")),
+                    points_semifinal: Number(form.get("sf")),
+                    points_final: Number(form.get("final")),
+                    points_champion: Number(form.get("champ")),
+                  });
+                  setMessage(result.ok ? "Scoring saved." : result.error);
+                });
+              }}
+            >
+              <label className="text-xs uppercase text-muted">
+                Quarterfinal
+                <input name="qf" type="number" defaultValue={league.points_quarterfinal} className={fieldClass} />
+              </label>
+              <label className="text-xs uppercase text-muted">
+                Semifinal
+                <input name="sf" type="number" defaultValue={league.points_semifinal} className={fieldClass} />
+              </label>
+              <label className="text-xs uppercase text-muted">
+                Final
+                <input name="final" type="number" defaultValue={league.points_final} className={fieldClass} />
+              </label>
+              <label className="text-xs uppercase text-muted">
+                Champion
+                <input name="champ" type="number" defaultValue={league.points_champion} className={fieldClass} />
+              </label>
+              <button
+                type="submit"
+                className="sm:col-span-4 mt-2 w-fit rounded-md border border-primary/50 px-4 py-2 text-sm text-primary"
+              >
+                Save scoring
+              </button>
+            </form>
+          </section>
+          {legacy ? null : (
+            <AdminBracketManager league={league} matches={matches} teams={teams} section="advanced" />
+          )}
       <section className="rounded-2xl border border-error/50 bg-error/10 p-6">
         <h2 className="font-display text-xl font-semibold uppercase text-error">
           Reset league
@@ -442,163 +654,14 @@ export function AdminPanel({
           </button>
         </form>
       </section>
-
-      <section className="rounded-2xl border border-border bg-surface p-6">
-        <h2 className="font-display text-xl font-semibold uppercase">
-          Tournament lock
-        </h2>
-        <p className="mt-1 text-sm text-muted">
-          Locking makes every bracket read-only. Players see “Predictions are
-          locked.”
-        </p>
-        <button
-          type="button"
-          disabled={pending}
-          onClick={() =>
-            startTransition(async () => {
-              const result = await setSubmissionsLocked(league.id, !league.submissions_locked);
-              setMessage(
-                result.ok
-                  ? league.submissions_locked
-                    ? "Predictions unlocked."
-                    : "Predictions are locked."
-                  : result.error,
-              );
-            })
-          }
-          className="mt-4 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-on-primary"
-        >
-          {league.submissions_locked ? "Unlock predictions" : "Lock tournament"}
-        </button>
-      </section>
-
-      <section className="rounded-2xl border border-border bg-surface p-6">
-        <h2 className="font-display text-xl font-semibold uppercase">Scoring</h2>
-        <form
-          className="mt-4 grid gap-3 sm:grid-cols-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const form = new FormData(e.currentTarget);
-            startTransition(async () => {
-              const result = await updateScoring(league.id, {
-                points_quarterfinal: Number(form.get("qf")),
-                points_semifinal: Number(form.get("sf")),
-                points_final: Number(form.get("final")),
-                points_champion: Number(form.get("champ")),
-              });
-              setMessage(result.ok ? "Scoring saved." : result.error);
-            });
-          }}
-        >
-          <label className="text-xs uppercase text-muted">
-            Quarterfinal
-            <input name="qf" type="number" defaultValue={league.points_quarterfinal} className={fieldClass} />
-          </label>
-          <label className="text-xs uppercase text-muted">
-            Semifinal
-            <input name="sf" type="number" defaultValue={league.points_semifinal} className={fieldClass} />
-          </label>
-          <label className="text-xs uppercase text-muted">
-            Final
-            <input name="final" type="number" defaultValue={league.points_final} className={fieldClass} />
-          </label>
-          <label className="text-xs uppercase text-muted">
-            Champion
-            <input name="champ" type="number" defaultValue={league.points_champion} className={fieldClass} />
-          </label>
-          <button
-            type="submit"
-            className="sm:col-span-4 mt-2 w-fit rounded-md border border-primary/50 px-4 py-2 text-sm text-primary"
-          >
-            Save scoring
-          </button>
-        </form>
-      </section>
-
-      {legacy && pendingResult ? (
-        <div className="rounded-xl border border-error/50 bg-error/10 p-4 text-sm">
-          <p>{pendingResult.message}</p>
-          <button
-            type="button"
-            className="mt-3 rounded-md bg-error px-3 py-1.5 text-sm font-semibold"
-            onClick={() =>
-              startTransition(async () => {
-                const result = await setMatchWinner(
-                  league.id,
-                  pendingResult.matchId,
-                  pendingResult.winnerId,
-                  true,
-                );
-                setMessage(result.ok ? "Result corrected." : result.error);
-                if (result.ok) setPendingResult(null);
-              })
-            }
-          >
-            Clear downstream results and save
-          </button>
         </div>
-      ) : null}
-      {legacy
-        ? rounds.map((round) => (
-        <section key={round.key} className="space-y-3">
-          <h2 className="font-display text-xl font-semibold uppercase">
-            {round.label}
-          </h2>
-          {matches
-            .filter((m) => m.round === round.key)
-            .sort((a, b) => a.slot - b.slot)
-            .map((match) => (
-              <div
-                key={match.id}
-                className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-4 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <p className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className="inline-flex items-center gap-2">
-                    <TeamLogo
-                      team={teams.find((t) => t.id === match.team_a_id) ?? null}
-                      size="sm"
-                    />
-                    {name(match.team_a_id)}
-                  </span>
-                  <span className="text-muted">vs</span>
-                  <span className="inline-flex items-center gap-2">
-                    <TeamLogo
-                      team={teams.find((t) => t.id === match.team_b_id) ?? null}
-                      size="sm"
-                    />
-                    {name(match.team_b_id)}
-                  </span>
-                </p>
-                <select
-                  className="rounded-md border border-border bg-background/40 px-3 py-2 text-sm"
-                  defaultValue={match.winner_id ?? ""}
-                  disabled={!match.team_a_id || !match.team_b_id || pending}
-                  onChange={(e) => {
-                    const value = e.target.value || null;
-                    startTransition(async () => {
-                      const result = await setMatchWinner(league.id, match.id, value, false);
-                      if (!result.ok && "needsConfirmation" in result && result.needsConfirmation) {
-                        setPendingResult({ matchId: match.id, winnerId: value, message: result.error });
-                        return;
-                      }
-                      setPendingResult(null);
-                      setMessage(result.ok ? "Result saved. Predictions were not changed." : result.error);
-                    });
-                  }}
-                >
-                  <option value="">No winner yet</option>
-                  {match.team_a_id ? (
-                    <option value={match.team_a_id}>{name(match.team_a_id)}</option>
-                  ) : null}
-                  {match.team_b_id ? (
-                    <option value={match.team_b_id}>{name(match.team_b_id)}</option>
-                  ) : null}
-                </select>
-              </div>
-            ))}
-        </section>
-      ))
-        : null}
+      </details>
     </div>
   );
+}
+
+function numberOrNull(value: FormDataEntryValue | null) {
+  if (value == null || value === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
 }

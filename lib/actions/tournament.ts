@@ -284,7 +284,7 @@ export async function updateMatchSettings(input: {
     matchId: string;
     seriesFormat: SeriesFormat;
     points: number;
-    scheduledAtLocal: string;
+    scheduledAtLocal?: string;
   }>;
 }): Promise<ActionResult> {
   const gate = await requireLeague(input.leagueId);
@@ -297,7 +297,12 @@ export async function updateMatchSettings(input: {
     if (!["bo1", "bo3", "bo5"].includes(row.seriesFormat)) {
       return match;
     }
-    const scheduledAt = row.scheduledAtLocal ? easternLocalToIso(row.scheduledAtLocal) : null;
+    const scheduledAt =
+      row.scheduledAtLocal === undefined
+        ? match.scheduledAt
+        : row.scheduledAtLocal
+          ? easternLocalToIso(row.scheduledAtLocal)
+          : null;
     return {
       ...match,
       seriesFormat: row.seriesFormat,

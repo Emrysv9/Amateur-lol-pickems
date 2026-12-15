@@ -9,6 +9,7 @@ import {
   isLegacyEightTeamBracket,
   layoutBracket,
   predictBracket,
+  predictionProgress,
   scoreGraph,
   validateBracket,
   withTeams,
@@ -276,6 +277,78 @@ test("predicted brackets place upper-bracket losers without changing the officia
   assert.equal(changed.cleanedSelections[lower!.id], undefined);
   assert.equal(changed.slots.get(quarter!.id)?.[quarterSlot], favorite);
   assert.equal(changed.cleanedSelections[opening.id], favorite);
+});
+
+function fillPredictions(
+  matches: GraphMatch[],
+  choose: (slot: { teamAId: string; teamBId: string }) => string,
+  initial: Record<string, string> = {},
+) {
+  let selections = { ...initial };
+  for (let step = 0; step < matches.length + 2; step += 1) {
+    const progress = predictionProgress(matches, selections);
+    const ready = matches.find((match) => {
+      const slot = progress.predicted.slots.get(match.id);
+      return slot?.teamAId && slot.teamBId && !slot.winnerId;
+    });
+    if (!ready) return progress;
+    const slot = progress.predicted.slots.get(ready.id);
+    if (!slot?.teamAId || !slot.teamBId) break;
+    selections = predictBracket(matches, {
+      ...selections,
+      [ready.id]: choose({ teamAId: slot.teamAId, teamBId: slot.teamBId }),
+    }).cleanedSelections;
+  }
+  return predictionProgress(matches, selections);
+}
+
+test("a 16-team double-elimination prediction fills every match, including lower bracket and grand final", () => {
+  const matches = seeded("double_elimination", 16);
+  assert.ok(matches.every((match) => !match.winnerId));
+  const empty = predictionProgress(matches, {});
+  assert.equal(empty.complete, false);
+  assert.equal(empty.filled < empty.total, true);
+
+  const favorite = (slot: { teamAId: string; teamBId: string }) =>
+    seedOf(slot.teamAId)! < seedOf(slot.teamBId)! ? slot.teamAId : slot.teamBId;
+  const full = fillPredictions(matches, favorite);
+  assert.equal(full.total, 30);
+  assert.equal(full.filled, 30);
+  assert.equal(full.complete, true);
+  assert.equal(full.championTeamId, "s1");
+  assert.equal(full.predicted.cleanedSelections["GF-1"], "s1");
+
+  const lower = full.predicted.slots.get("LB-R1-1");
+  assert.deepEqual([seedOf(lower?.teamAId ?? null), seedOf(lower?.teamBId ?? null)].sort((a, b) => (a ?? 99) - (b ?? 99)), [9, 16]);
+  assert.equal(full.predicted.cleanedSelections["LB-R1-1"], "s9");
+  assert.equal(matches.find((match) => match.id === "LB-R1-1")?.teamAId, null);
+  assert.equal(matches.find((match) => match.id === "GF-1")?.winnerId, null);
+
+  const stored = { ...full.predicted.cleanedSelections };
+  const official = play(matches, "UB-R1-1", "s16");
+  const viewed = predictBracket(official, stored);
+  assert.equal(stored["UB-R1-1"], "s1");
+  assert.equal(viewed.cleanedSelections["UB-R1-1"], "s1");
+  assert.equal(viewed.cleanedSelections["GF-1"], "s1");
+  assert.equal(official.find((match) => match.id === "UB-R1-1")?.winnerId, "s16");
+  assert.deepEqual(stored, full.predicted.cleanedSelections);
+
+  const flipped = predictBracket(matches, { ...stored, "UB-R1-1": "s16" });
+  assert.equal(flipped.cleanedSelections["UB-R1-1"], "s16");
+  assert.equal(flipped.cleanedSelections["UB-R2-1"], undefined);
+  assert.equal(flipped.slots.get("UB-R2-1")?.teamAId, "s16");
+  assert.equal(flipped.slots.get("LB-R1-1")?.teamAId, "s1");
+  assert.equal(flipped.cleanedSelections["GF-1"], undefined);
+  assert.equal(predictionProgress(matches, flipped.cleanedSelections).complete, false);
+  const redone = fillPredictions(
+    matches,
+    (slot) => (slot.teamAId === "s16" || slot.teamBId === "s16" ? "s16" : favorite(slot)),
+    flipped.cleanedSelections,
+  );
+  assert.equal(redone.complete, true);
+  assert.equal(redone.filled, 30);
+  assert.equal(redone.predicted.cleanedSelections["UB-R1-1"], "s16");
+  assert.equal(redone.championTeamId, "s16");
 });
 
 test("correcting a published result requires confirmation and does not touch predictions", () => {

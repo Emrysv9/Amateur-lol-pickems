@@ -204,7 +204,7 @@ export async function updateScoring(
 export async function saveTournamentScoring(input: {
   leagueId: string;
   mode: "classic" | "double_elimination" | "custom";
-  rounds: Array<{ key: string; points: number }>;
+  rounds: Array<{ key: string; points: number; seriesFormat?: "bo3" | "bo5" }>;
   championPoints?: number;
   confirm: boolean;
 }): Promise<ActionResult> {
@@ -236,11 +236,22 @@ export async function saveTournamentScoring(input: {
 
   const matches = (await getLeagueMatches(league.id)).map((match) => fromDbMatch(match));
   const pointsByKey = new Map(input.rounds.map((round) => [round.key, round.points]));
+  const seriesByKey = new Map<string, "bo3" | "bo5">();
+  for (const round of input.rounds) {
+    if (round.seriesFormat === "bo3" || round.seriesFormat === "bo5") {
+      seriesByKey.set(round.key, round.seriesFormat);
+    }
+  }
   const next = matches.map((match) => {
     const key = `${match.bracket}:${match.roundNumber}`;
     const points = pointsByKey.get(key);
-    if (points == null || !Number.isFinite(points) || points < 0) return match;
-    return { ...match, points };
+    const seriesFormat = league.format === "double_elimination" ? seriesByKey.get(key) : undefined;
+    if ((points == null || !Number.isFinite(points) || points < 0) && !seriesFormat) return match;
+    return {
+      ...match,
+      points: points != null && Number.isFinite(points) && points >= 0 ? points : match.points,
+      seriesFormat: seriesFormat ?? match.seriesFormat,
+    };
   });
 
   const keepLegacy = league.scoring_mode == null;
@@ -270,7 +281,7 @@ export async function saveTournamentScoring(input: {
   for (const match of next) {
     const { error } = await admin
       .from("matches")
-      .update({ points: match.points })
+      .update({ points: match.points, series_format: match.seriesFormat })
       .eq("id", match.id)
       .eq("league_id", league.id);
     if (error) return { ok: false, error: error.message };

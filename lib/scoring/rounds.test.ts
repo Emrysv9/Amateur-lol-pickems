@@ -344,3 +344,25 @@ test("double-elimination series defaults keep early rounds on BO3", () => {
   const changed = { ...upperFinal, seriesFormat: "bo5" as const };
   assert.equal(changed.points, before);
 });
+
+test("double-elimination scoring rounds expose a series format for each round", () => {
+  const matches = applyDefaultDoubleSeries(bracket("double_elimination", 16));
+  const rounds = scoringRounds(matches, {
+    ...LEGACY,
+    scoring_mode: "double_elimination",
+    format: "double_elimination",
+  });
+  const upperOpen = rounds.find((round) => round.key === "upper:1");
+  const grand = rounds.find((round) => round.key === "grand_final:1");
+  assert.equal(upperOpen?.seriesFormat, "bo3");
+  assert.equal(grand?.seriesFormat, "bo5");
+  const mixed = scoringRounds(
+    matches.map((match, index) =>
+      match.bracket === "upper" && match.roundNumber === 1 && index === 0
+        ? { ...match, seriesFormat: "bo5" as const }
+        : match,
+    ),
+    { ...LEGACY, scoring_mode: "double_elimination", format: "double_elimination" },
+  );
+  assert.equal(mixed.find((round) => round.key === "upper:1")?.seriesFormat, "mixed");
+});

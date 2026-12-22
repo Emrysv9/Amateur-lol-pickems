@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { saveTournamentScoring, updateScoring } from "@/lib/actions/admin";
-import { fromDbMatch, seriesLabel } from "@/lib/bracket/engine";
+import { fromDbMatch, seriesLabel, type SeriesFormat } from "@/lib/bracket/engine";
 import {
   activeScoringLabel,
   doubleEliminationPoints,
@@ -108,8 +109,10 @@ function ClassicScoring({ league, matches }: { league: League; matches: Match[] 
 }
 
 function RoundScoring({ league, matches }: { league: League; matches: Match[] }) {
+  const router = useRouter();
   const graph = useMemo(() => matches.map((match) => fromDbMatch(match)), [matches]);
   const locked = scoringLocked(league) || league.status === "archived";
+  const canEditSeries = league.format === "double_elimination";
   const [rounds, setRounds] = useState(() => scoringRounds(graph, league));
   const [message, setMessage] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -137,7 +140,14 @@ function RoundScoring({ league, matches }: { league: League; matches: Match[] })
         mode,
         rounds: rounds
           .filter((round) => round.key !== "champion")
-          .map((round) => ({ key: round.key, points: round.points })),
+          .map((round) => ({
+            key: round.key,
+            points: round.points,
+            seriesFormat:
+              canEditSeries && (round.seriesFormat === "bo3" || round.seriesFormat === "bo5")
+                ? round.seriesFormat
+                : undefined,
+          })),
         championPoints: rounds.find((round) => round.key === "champion")?.points ?? 0,
         confirm,
       });
@@ -146,7 +156,14 @@ function RoundScoring({ league, matches }: { league: League; matches: Match[] })
         save(true);
         return;
       }
-      setMessage(result.ok ? "Scoring saved for this tournament." : result.error);
+      setMessage(
+        result.ok
+          ? canEditSeries
+            ? "Scoring and series formats saved for this tournament."
+            : "Scoring saved for this tournament."
+          : result.error,
+      );
+      if (result.ok) router.refresh();
     });
   }
 
@@ -155,12 +172,13 @@ function RoundScoring({ league, matches }: { league: League; matches: Match[] })
       <h2 className="font-display text-xl font-semibold uppercase">Tournament Scoring</h2>
       <p className="mt-2 text-sm text-foreground">Active Scoring: {activeScoringLabel(league)}</p>
       <p className="mt-1 text-sm text-muted">
-        Point values belong to this tournament only. Series length is set separately and does not
-        change points.
+        Point values belong to this tournament only. For double elimination, each round can be BO3
+        or BO5. Changing series length does not change points.
       </p>
       {league.scoring_mode == null ? (
         <p className="mt-3 text-sm text-muted">
-          This tournament keeps its original scoring. Saving updates these point values only.
+          This tournament keeps its original scoring. Saving updates these point values
+          {canEditSeries ? " and series formats" : ""} only.
         </p>
       ) : null}
       {locked ? (
@@ -185,11 +203,33 @@ function RoundScoring({ league, matches }: { league: League; matches: Match[] })
                 <td className="py-2 pr-3">{round.round}</td>
                 <td className="py-2 pr-3">{round.matchCount}</td>
                 <td className="py-2 pr-3">
-                  {round.key === "champion"
-                    ? "—"
-                    : round.seriesFormat === "mixed"
-                      ? "Mixed"
-                      : seriesLabel(round.seriesFormat)}
+                  {round.key === "champion" ? (
+                    "—"
+                  ) : canEditSeries ? (
+                    <select
+                      value={round.seriesFormat}
+                      disabled={locked || pending}
+                      onChange={(event) => {
+                        const seriesFormat = event.target.value as SeriesFormat | "mixed";
+                        setRounds((current) =>
+                          current.map((item) =>
+                            item.key === round.key ? { ...item, seriesFormat } : item,
+                          ),
+                        );
+                      }}
+                      className={fieldClass}
+                      aria-label={`${round.round} series format`}
+                    >
+                      {round.seriesFormat === "mixed" ? <option value="mixed">Mixed</option> : null}
+                      {round.seriesFormat === "bo1" ? <option value="bo1">BO1</option> : null}
+                      <option value="bo3">BO3</option>
+                      <option value="bo5">BO5</option>
+                    </select>
+                  ) : round.seriesFormat === "mixed" ? (
+                    "Mixed"
+                  ) : (
+                    seriesLabel(round.seriesFormat)
+                  )}
                 </td>
                 <td className="py-2">
                   <input

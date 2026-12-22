@@ -5,6 +5,7 @@ import { getCurrentProfile } from "@/lib/auth";
 import { fromDbMatch, predictionProgress } from "@/lib/bracket/engine";
 import { getLeagueById, getLeagueMatches, getUserPick } from "@/lib/data";
 import { createClient } from "@/lib/supabase/server";
+import { resetBlockedReason } from "@/lib/picks/reset";
 import { isLeagueLocked } from "@/lib/types";
 
 export async function saveBracketPick(input: {
@@ -56,5 +57,15 @@ export async function saveBracketPick(input: {
   revalidatePath(`/tournaments/${league.slug}`);
   revalidatePath(`/tournaments/${league.slug}/leaderboard`);
   revalidatePath("/hall-of-fame");
+  return { ok: true };
+}
+
+export async function assertResetAllowed(
+  leagueId: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const league = await getLeagueById(leagueId);
+  if (!league) return { ok: false, error: "This tournament is not open for predictions." };
+  const blocked = resetBlockedReason(league);
+  if (blocked) return { ok: false, error: blocked };
   return { ok: true };
 }

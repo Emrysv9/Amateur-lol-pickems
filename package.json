@@ -7,7 +7,7 @@
     "build": "next build --turbopack",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test lib/bracket/engine.test.ts lib/tournaments/lifecycle.test.ts lib/scoring/rounds.test.ts lib/community-picks.test.ts lib/hall-of-fame.test.ts"
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test lib/bracket/engine.test.ts lib/tournaments/lifecycle.test.ts lib/scoring/rounds.test.ts lib/community-picks.test.ts lib/hall-of-fame.test.ts lib/picks/reset.test.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

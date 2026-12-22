@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { saveBracketPick } from "@/lib/actions/picks";
+import { assertResetAllowed, saveBracketPick } from "@/lib/actions/picks";
+import { initialPickSelections } from "@/lib/picks/reset";
 import {
   championshipMatch,
   fromDbMatch,
@@ -13,6 +14,7 @@ import {
   type GraphMatch,
 } from "@/lib/bracket/engine";
 import { MatchPickRate, MatchPickRateEmpty } from "@/components/match-pick-rate";
+import { ResetPicksButton } from "@/components/reset-picks-button";
 import { TeamLogo } from "@/components/team-logo";
 import {
   lookupDisplayedPairingRate,
@@ -48,8 +50,11 @@ export function BracketBoard({
   const graph = useMemo(() => matches.map((match) => fromDbMatch(match)), [matches]);
   const [selections, setSelections] = useState<Record<string, string>>(existing?.selections ?? {});
   const [savedOnce, setSavedOnce] = useState(Boolean(existing));
+  const [unsavedReset, setUnsavedReset] = useState(false);
+  const holdSavedPick = useRef(false);
 
   useEffect(() => {
+    if (holdSavedPick.current) return;
     if (existing?.selections) {
       setSelections(existing.selections);
       setSavedOnce(true);
@@ -99,10 +104,29 @@ export function BracketBoard({
       });
       setMessage(result.ok ? "Changes saved." : result.error);
       if (result.ok) {
+        holdSavedPick.current = false;
+        setUnsavedReset(false);
         setSavedOnce(true);
         router.refresh();
       }
     });
+  }
+
+  async function resetPicks() {
+    if (locked || mode === "official") return;
+    const allowed = await assertResetAllowed(league.id);
+    if (!allowed.ok) {
+      setMessage(allowed.error);
+      return;
+    }
+    holdSavedPick.current = true;
+    setSelections(initialPickSelections());
+    setUnsavedReset(true);
+    setMessage(
+      savedOnce
+        ? "Reset is unsaved. Your previously saved bracket stays until you submit a new one."
+        : "Reset is unsaved. Submit a complete bracket to save your picks.",
+    );
   }
 
   return (
@@ -113,6 +137,7 @@ export function BracketBoard({
           locked={locked}
           signedIn={signedIn}
           savedOnce={savedOnce}
+          unsavedReset={unsavedReset}
           filled={filled}
           total={graph.length}
         />
@@ -243,6 +268,7 @@ export function BracketBoard({
               {pending ? "Saving…" : savedOnce ? "Save changes" : "Save bracket"}
             </button>
           )}
+          {!locked ? <ResetPicksButton disabled={pending} onConfirm={resetPicks} /> : null}
           {message && !locked ? <p className="text-sm text-primary">{message}</p> : null}
         </div>
       )}
@@ -255,6 +281,7 @@ function StatusLine({
   locked,
   signedIn,
   savedOnce,
+  unsavedReset,
   filled,
   total,
 }: {
@@ -262,6 +289,7 @@ function StatusLine({
   locked: boolean;
   signedIn: boolean;
   savedOnce: boolean;
+  unsavedReset: boolean;
   filled: number;
   total: number;
 }) {
@@ -277,6 +305,16 @@ function StatusLine({
       <div className="rounded-xl border border-primary/40 bg-primary/10 px-4 py-3 text-sm font-medium text-primary">
         Predictions are locked. Your original picks stay, even when the official results differ.
       </div>
+    );
+  }
+  if (unsavedReset) {
+    return (
+      <p className="text-sm text-muted">
+        Reset is unsaved. {savedOnce
+          ? "Your previously saved bracket stays until you submit a new one."
+          : "Submit a complete bracket to save your picks."}{" "}
+        {filled} of {total} matches selected.
+      </p>
     );
   }
   if (!signedIn) return null;

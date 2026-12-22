@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { saveBracketPick } from "@/lib/actions/picks";
+import { assertResetAllowed, saveBracketPick } from "@/lib/actions/picks";
 import { isLegacyEightTeamBracket } from "@/lib/bracket/engine";
+import { initialPickSelections } from "@/lib/picks/reset";
 import { BracketBoard } from "@/components/bracket-board";
 import { MatchPickRate, MatchPickRateEmpty } from "@/components/match-pick-rate";
+import { ResetPicksButton } from "@/components/reset-picks-button";
 import { TeamLogo } from "@/components/team-logo";
 import {
   lookupDisplayedPairingRate,
@@ -51,10 +53,13 @@ function LegacyBracketPicker({
     existing?.selections ?? {},
   );
   const [savedOnce, setSavedOnce] = useState(Boolean(existing));
+  const [unsavedReset, setUnsavedReset] = useState(false);
+  const holdSavedPick = useRef(false);
   const [message, setMessage] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
   useEffect(() => {
+    if (holdSavedPick.current) return;
     if (existing?.selections) {
       setSelections(existing.selections);
       setSavedOnce(true);
@@ -144,11 +149,30 @@ function LegacyBracketPicker({
       });
       if (!result.ok) setMessage(result.error);
       else {
+        holdSavedPick.current = false;
+        setUnsavedReset(false);
         setSavedOnce(true);
         setMessage("Changes saved.");
         router.refresh();
       }
     });
+  }
+
+  async function resetPicks() {
+    if (locked) return;
+    const allowed = await assertResetAllowed(league.id);
+    if (!allowed.ok) {
+      setMessage(allowed.error);
+      return;
+    }
+    holdSavedPick.current = true;
+    setSelections(initialPickSelections());
+    setUnsavedReset(true);
+    setMessage(
+      savedOnce
+        ? "Reset is unsaved. Your previously saved bracket stays until you submit a new one."
+        : "Reset is unsaved. Submit a complete bracket to save your picks.",
+    );
   }
 
   const champTeam = teams.find((t) => t.id === championId);
@@ -173,9 +197,13 @@ function LegacyBracketPicker({
         </div>
       ) : signedIn ? (
         <p className="text-sm text-muted">
-          {savedOnce
-            ? "Your bracket is saved. Change any pick and save again until the tournament is locked."
-            : "Submit one bracket. You can return and edit it until the tournament is locked."}
+          {unsavedReset
+            ? savedOnce
+              ? "Reset is unsaved. Your previously saved bracket stays until you submit a new one."
+              : "Reset is unsaved. Submit a complete bracket to save your picks."
+            : savedOnce
+              ? "Your bracket is saved. Change any pick and save again until the tournament is locked."
+              : "Submit one bracket. You can return and edit it until the tournament is locked."}
         </p>
       ) : null}
 
@@ -345,6 +373,7 @@ function LegacyBracketPicker({
                   : "Save bracket"}
             </button>
           )}
+          {!locked ? <ResetPicksButton disabled={pending} onConfirm={resetPicks} /> : null}
           {message && !locked ? (
             <p className="text-sm text-primary">{message}</p>
           ) : null}

@@ -64,6 +64,7 @@ export default async function AdminPage({
       </div>
       <AdminTournamentLists leagues={leagues} currentId={league.id} />
       <AdminPanel
+        key={league.id}
         league={league}
         leagues={leagues}
         matches={matches}

@@ -107,8 +107,9 @@ export function scoringRoundLabel(match: GraphMatch, matches: GraphMatch[]): str
   const same = matches.filter((item) => item.bracket === match.bracket);
   const maxRound = Math.max(...same.map((item) => item.roundNumber));
   if (match.bracket === "lower") {
-    if (match.roundNumber === maxRound) return "Lower Final";
-    if (match.roundNumber === lowerQuarterfinalRound(matches)) return "Lower Quarterfinals";
+    if (match.roundNumber === maxRound) return "Lower Finals";
+    if (match.roundNumber === maxRound - 1 && maxRound >= 3) return "Lower Semifinals";
+    if (match.roundNumber === maxRound - 2 && maxRound >= 4) return "Lower Quarterfinals";
     return `Lower Round ${match.roundNumber}`;
   }
   if (match.roundNumber === maxRound) return "Upper Final";

@@ -524,13 +524,13 @@ export function matchLabel(match: GraphMatch, matches: GraphMatch[]): string {
   const same = matches.filter((item) => item.bracket === match.bracket);
   const maxRound = Math.max(...same.map((item) => item.roundNumber));
   const prefix = match.bracket === "lower" ? "Lower" : "Upper";
-  if (match.roundNumber === maxRound) return `${prefix} Final`;
   const peers = same.filter((item) => item.roundNumber === match.roundNumber).length;
-  if (match.bracket === "upper" && match.roundNumber === maxRound - 1 && maxRound >= 3) {
-    return peers > 1 ? `Upper Semifinal ${match.slot}` : "Upper Semifinal";
+  if (match.roundNumber === maxRound) return match.bracket === "lower" ? "Lower Finals" : "Upper Final";
+  if (match.roundNumber === maxRound - 1 && maxRound >= 3) {
+    return peers > 1 ? `${prefix} Semifinal ${match.slot}` : `${prefix} Semifinal`;
   }
-  if (match.bracket === "upper" && match.roundNumber === maxRound - 2 && maxRound >= 4) {
-    return `Upper Quarterfinal ${match.slot}`;
+  if (match.roundNumber === maxRound - 2 && maxRound >= 4) {
+    return peers > 1 ? `${prefix} Quarterfinal ${match.slot}` : `${prefix} Quarterfinal`;
   }
   return peers > 1 ? `${prefix} Round ${match.roundNumber} · ${match.slot}` : `${prefix} Round ${match.roundNumber}`;
 }

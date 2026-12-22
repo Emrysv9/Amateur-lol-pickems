@@ -254,8 +254,6 @@ export function AdminPanel({
         </div>
       </section>
 
-      <AdminScoring league={league} matches={matches} />
-
       <section className="rounded-2xl border border-border bg-surface p-6">
         <h2 className="font-display text-xl font-semibold uppercase">
           Teams & Seeding
@@ -475,6 +473,8 @@ export function AdminPanel({
           </div>
         </section>
       )}
+
+      <AdminScoring key={league.id} league={league} matches={matches} />
 
       <section className="space-y-3">
         <h2 className="font-display text-xl font-semibold uppercase">Match Results</h2>

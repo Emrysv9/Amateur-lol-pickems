@@ -465,35 +465,36 @@ export function AdminBracketManager({
             </button>
           </form>
 
-          <form
-            className="space-y-3"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const form = new FormData(event.currentTarget);
-              startTransition(async () => {
-                const result = await saveProgression({
-                  leagueId: league.id,
-                  confirm: String(form.get("confirm") ?? "") || null,
-                  links: graph.map((match) => ({
-                    matchId: match.id,
-                    nextMatchId: String(form.get(`next-${match.id}`) ?? "") || null,
-                    nextSlot: slotValue(form.get(`next-slot-${match.id}`)),
-                    loserNextMatchId: String(form.get(`loser-${match.id}`) ?? "") || null,
-                    loserNextSlot: slotValue(form.get(`loser-slot-${match.id}`)),
-                  })),
+          <details className="rounded-xl border border-border p-4">
+            <summary className="cursor-pointer font-display text-base font-semibold uppercase">
+              Progression Links (Advanced)
+            </summary>
+            <form
+              className="mt-4 space-y-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const form = new FormData(event.currentTarget);
+                startTransition(async () => {
+                  const result = await saveProgression({
+                    leagueId: league.id,
+                    confirm: String(form.get("confirm") ?? "") || null,
+                    links: graph.map((match) => ({
+                      matchId: match.id,
+                      nextMatchId: String(form.get(`next-${match.id}`) ?? "") || null,
+                      nextSlot: slotValue(form.get(`next-slot-${match.id}`)),
+                      loserNextMatchId: String(form.get(`loser-${match.id}`) ?? "") || null,
+                      loserNextSlot: slotValue(form.get(`loser-slot-${match.id}`)),
+                    })),
+                  });
+                  setMessage(result.ok ? "Progression saved." : result.error);
                 });
-                setMessage(result.ok ? "Progression saved." : result.error);
-              });
-            }}
-          >
-            <div>
-              <h3 className="font-display text-base font-semibold uppercase">Progression links</h3>
-              <p className="mt-1 text-sm text-muted">
+              }}
+            >
+              <p className="text-sm text-muted">
                 Created automatically with the bracket. Change them only for a nonstandard structure.
                 Cycles, duplicate slots, and broken elimination paths are rejected.
                 {legacy ? " This 8-team bracket has no loser links." : ""}
               </p>
-            </div>
               {ordered.map((match) => (
                 <div key={match.id} className="grid gap-2 rounded-xl border border-border p-3 lg:grid-cols-[10rem_1fr_4rem_1fr_4rem]">
                   <p className="text-xs uppercase text-muted">{matchLabel(match, graph)}</p>
@@ -508,9 +509,10 @@ export function AdminBracketManager({
                 <input name="confirm" className={fieldClass + " max-w-xs"} autoComplete="off" />
               </label>
               <button type="submit" disabled={pending} className="rounded-md border border-primary/50 px-4 py-2 text-sm text-primary">
-              Save progression
-            </button>
-          </form>
+                Save progression
+              </button>
+            </form>
+          </details>
 
           <form
             className="grid gap-3 sm:grid-cols-2"

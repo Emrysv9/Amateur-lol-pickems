@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { saveTournamentScoring, updateScoring } from "@/lib/actions/admin";
 import { fromDbMatch, seriesLabel } from "@/lib/bracket/engine";
 import {
@@ -24,6 +24,13 @@ export function AdminScoring({ league, matches }: { league: League; matches: Mat
   const [rounds, setRounds] = useState(() => scoringRounds(graph, league));
   const [message, setMessage] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+
+  useEffect(() => {
+    setMode(league.scoring_mode ?? "custom");
+    setPreviewMode(league.scoring_mode != null);
+    setRounds(scoringRounds(graph, league));
+    setMessage(null);
+  }, [graph, league]);
 
   const previewLeague = {
     ...league,

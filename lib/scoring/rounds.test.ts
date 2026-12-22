@@ -63,8 +63,8 @@ test("double-elimination defaults total 75 and label each 16-team round", () => 
       ["Lower Round 2", 4, 2],
       ["Lower Round 3", 2, 3],
       ["Lower Quarterfinals", 2, 4],
-      ["Lower Round 5", 1, 5],
-      ["Lower Final", 1, 6],
+      ["Lower Semifinals", 1, 5],
+      ["Lower Finals", 1, 6],
       ["Grand Final", 1, 10],
     ],
   );

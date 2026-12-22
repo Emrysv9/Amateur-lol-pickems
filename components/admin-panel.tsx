@@ -601,9 +601,7 @@ export function AdminPanel({
           Advanced Settings
         </summary>
         <div className="mt-6 space-y-8">
-          {legacy ? null : (
-            <AdminBracketManager league={league} matches={matches} teams={teams} section="advanced" />
-          )}
+          <AdminBracketManager league={league} matches={matches} teams={teams} section="advanced" />
       <section className="rounded-2xl border border-error/50 bg-error/10 p-6">
         <h2 className="font-display text-xl font-semibold uppercase text-error">
           Reset league

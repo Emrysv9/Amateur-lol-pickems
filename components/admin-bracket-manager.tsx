@@ -494,20 +494,20 @@ export function AdminBracketManager({
                 {legacy ? " This 8-team bracket has no loser links." : ""}
               </p>
             </div>
-            {ordered.map((match) => (
-              <div key={match.id} className="grid gap-2 rounded-xl border border-border p-3 lg:grid-cols-[10rem_1fr_4rem_1fr_4rem]">
-                <p className="text-xs uppercase text-muted">{matchLabel(match, graph)}</p>
-                <MatchSelect name={`next-${match.id}`} matches={graph} current={match.nextMatchId} />
-                <SlotSelect name={`next-slot-${match.id}`} value={match.nextSlot} />
-                <MatchSelect name={`loser-${match.id}`} matches={graph} current={match.loserNextMatchId} />
-                <SlotSelect name={`loser-slot-${match.id}`} value={match.loserNextSlot} />
-              </div>
-            ))}
-            <label className="block text-xs uppercase text-muted">
-              Type APPLY if this tournament is published
-              <input name="confirm" className={fieldClass + " max-w-xs"} autoComplete="off" />
-            </label>
-            <button type="submit" disabled={pending} className="rounded-md border border-primary/50 px-4 py-2 text-sm text-primary">
+              {ordered.map((match) => (
+                <div key={match.id} className="grid gap-2 rounded-xl border border-border p-3 lg:grid-cols-[10rem_1fr_4rem_1fr_4rem]">
+                  <p className="text-xs uppercase text-muted">{matchLabel(match, graph)}</p>
+                  <MatchSelect name={`next-${match.id}`} matches={graph} current={match.nextMatchId} />
+                  <SlotSelect name={`next-slot-${match.id}`} value={match.nextSlot} />
+                  <MatchSelect name={`loser-${match.id}`} matches={graph} current={match.loserNextMatchId} />
+                  <SlotSelect name={`loser-slot-${match.id}`} value={match.loserNextSlot} />
+                </div>
+              ))}
+              <label className="block text-xs uppercase text-muted">
+                Type APPLY if this tournament is published
+                <input name="confirm" className={fieldClass + " max-w-xs"} autoComplete="off" />
+              </label>
+              <button type="submit" disabled={pending} className="rounded-md border border-primary/50 px-4 py-2 text-sm text-primary">
               Save progression
             </button>
           </form>

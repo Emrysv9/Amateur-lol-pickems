@@ -19,6 +19,7 @@ import {
 } from "@/lib/bracket/engine";
 import { getLeagueById, getLeagueMatches, getLeagueTeams } from "@/lib/data";
 import { easternLocalToIso, slugify } from "@/lib/eastern-time";
+import { applyScoringPreset, preserveRoundPoints } from "@/lib/scoring/rounds";
 import { archiveFields, archivedWriteError, publishFields, restoreFields } from "@/lib/tournaments/lifecycle";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { League, Match } from "@/lib/types";
@@ -109,7 +110,13 @@ export async function createTournamentDraft(input: {
     startsAt,
     endsAt,
     seriesFormat: input.seriesFormat,
-    points: { quarterfinal: 1, semifinal: 2, final: 4, champion: 8 },
+    points: { quarterfinal: 1, semifinal: 2, final: 4, champion: input.format === "double_elimination" ? 0 : 8 },
+  });
+  const scoringMode = input.format === "double_elimination" ? "double_elimination" : "classic";
+  const scoredMatches = applyScoringPreset(plan.matches, scoringMode, {
+    ...plan.league,
+    scoring_mode: scoringMode,
+    format: input.format,
   });
 
   const admin = createAdminClient();
@@ -118,11 +125,18 @@ export async function createTournamentDraft(input: {
     .insert({
       slug: `${slugify(name)}-${Date.now().toString(36)}`,
       ...plan.league,
+      scoring_mode: scoringMode,
     })
     .select("id")
     .single();
   if (leagueError || !league) {
-    return { ok: false, error: leagueError?.message ?? "Could not create the draft." };
+    const message = leagueError?.message ?? "Could not create the draft.";
+    return {
+      ok: false,
+      error: message.includes("scoring_mode")
+        ? "Run migration 006 before creating a tournament with round scoring."
+        : message,
+    };
   }
 
   const { data: teams, error: teamError } = await admin
@@ -134,7 +148,7 @@ export async function createTournamentDraft(input: {
   }
 
   const matches = assignMatchIds(
-    withTeams(plan.matches, teams),
+    withTeams(scoredMatches, teams),
     () => crypto.randomUUID(),
   );
   const saveError = await persist(league.id, matches, true);
@@ -194,7 +208,16 @@ export async function regenerateBracket(input: {
     return { ok: false, error: error instanceof Error ? error.message : "Could not build that bracket." };
   }
 
-  const matches = assignMatchIds(withTeams(generated, teams), () => crypto.randomUUID());
+  const previous = asGraph(await getLeagueMatches(gate.league.id));
+  let prepared = generated;
+  if (gate.league.scoring_mode === "custom") {
+    prepared = preserveRoundPoints(previous, generated);
+  } else if (gate.league.scoring_mode === "classic" || gate.league.scoring_mode === "double_elimination") {
+    prepared = applyScoringPreset(generated, gate.league.scoring_mode, gate.league);
+  } else if (input.format === "double_elimination" && gate.league.scoring_mode == null) {
+    prepared = generated;
+  }
+  const matches = assignMatchIds(withTeams(prepared, teams), () => crypto.randomUUID());
   const issues = validateBracket(matches);
   if (issues.length) return { ok: false, error: issues[0].message };
 
@@ -293,7 +316,7 @@ export async function updateMatchSettings(input: {
   rows: Array<{
     matchId: string;
     seriesFormat: SeriesFormat;
-    points: number;
+    points?: number;
     scheduledAtLocal?: string;
   }>;
 }): Promise<ActionResult> {
@@ -301,6 +324,12 @@ export async function updateMatchSettings(input: {
   if (!gate.ok) return gate;
   const graph = asGraph(await getLeagueMatches(gate.league.id));
   const byId = new Map(input.rows.map((row) => [row.matchId, row]));
+  const changesPoints = input.rows.some((row) => row.points !== undefined);
+  if (changesPoints) {
+    const { scoringWriteError } = await import("@/lib/scoring/rounds");
+    const locked = scoringWriteError(gate.league);
+    if (locked) return { ok: false, error: locked };
+  }
   const next = graph.map((match) => {
     const row = byId.get(match.id);
     if (!row) return match;
@@ -316,7 +345,7 @@ export async function updateMatchSettings(input: {
     return {
       ...match,
       seriesFormat: row.seriesFormat,
-      points: Number.isFinite(row.points) ? row.points : match.points,
+      points: row.points !== undefined && Number.isFinite(row.points) ? row.points : match.points,
       scheduledAt,
     };
   });

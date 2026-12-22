@@ -10,13 +10,13 @@ import {
   setSubmissionsLocked,
   updateLeagueDetails,
   updateQuarterfinals,
-  updateScoring,
   updateTeams,
   uploadTeamLogo,
 } from "@/lib/actions/admin";
 import { setLeagueStatus } from "@/lib/actions/tournament";
 import { isLegacyEightTeamBracket } from "@/lib/bracket/engine";
 import { AdminBracketManager, CreateTournamentForm } from "@/components/admin-bracket-manager";
+import { AdminScoring } from "@/components/admin-scoring";
 import { TeamLogo } from "@/components/team-logo";
 import { isoToEasternLocal } from "@/lib/eastern-time";
 import type { League, Match, Team } from "@/lib/types";
@@ -253,6 +253,8 @@ export function AdminPanel({
           </button>
         </div>
       </section>
+
+      <AdminScoring league={league} matches={matches} />
 
       <section className="rounded-2xl border border-border bg-surface p-6">
         <h2 className="font-display text-xl font-semibold uppercase">
@@ -599,52 +601,6 @@ export function AdminPanel({
           Advanced Settings
         </summary>
         <div className="mt-6 space-y-8">
-          <section>
-            <h2 className="font-display text-lg font-semibold uppercase">Scoring</h2>
-            <p className="mt-1 text-sm text-muted">
-              These are the default point values. Individual series points are assigned when a
-              bracket is built and can be overridden for a nonstandard bracket.
-            </p>
-            <form
-              className="mt-4 grid gap-3 sm:grid-cols-4"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const form = new FormData(e.currentTarget);
-                startTransition(async () => {
-                  const result = await updateScoring(league.id, {
-                    points_quarterfinal: Number(form.get("qf")),
-                    points_semifinal: Number(form.get("sf")),
-                    points_final: Number(form.get("final")),
-                    points_champion: Number(form.get("champ")),
-                  });
-                  setMessage(result.ok ? "Scoring saved." : result.error);
-                });
-              }}
-            >
-              <label className="text-xs uppercase text-muted">
-                Quarterfinal
-                <input name="qf" type="number" defaultValue={league.points_quarterfinal} className={fieldClass} />
-              </label>
-              <label className="text-xs uppercase text-muted">
-                Semifinal
-                <input name="sf" type="number" defaultValue={league.points_semifinal} className={fieldClass} />
-              </label>
-              <label className="text-xs uppercase text-muted">
-                Final
-                <input name="final" type="number" defaultValue={league.points_final} className={fieldClass} />
-              </label>
-              <label className="text-xs uppercase text-muted">
-                Champion
-                <input name="champ" type="number" defaultValue={league.points_champion} className={fieldClass} />
-              </label>
-              <button
-                type="submit"
-                className="sm:col-span-4 mt-2 w-fit rounded-md border border-primary/50 px-4 py-2 text-sm text-primary"
-              >
-                Save scoring
-              </button>
-            </form>
-          </section>
           {legacy ? null : (
             <AdminBracketManager league={league} matches={matches} teams={teams} section="advanced" />
           )}

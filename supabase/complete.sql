@@ -620,3 +620,23 @@ create policy "Users can update their own picks while unlocked"
   );
 
 commit;
+
+-- ---------------------------------------------------------------------------
+-- Tournament scoring modes (also in migrations/006_tournament_scoring.sql)
+-- Does not update existing league rows. Null scoring_mode keeps legacy scoring.
+-- ---------------------------------------------------------------------------
+
+begin;
+
+alter table public.leagues add column if not exists scoring_mode text;
+
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'leagues_scoring_mode_check') then
+    alter table public.leagues
+      add constraint leagues_scoring_mode_check
+      check (scoring_mode is null or scoring_mode in ('classic', 'double_elimination', 'custom'));
+  end if;
+end $$;
+
+commit;

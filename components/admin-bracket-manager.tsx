@@ -437,39 +437,31 @@ export function AdminBracketManager({
                   rows: graph.map((match) => ({
                     matchId: match.id,
                     seriesFormat: String(form.get(`series-${match.id}`) ?? "bo3") as SeriesFormat,
-                    points: Number(form.get(`points-${match.id}`) ?? match.points ?? 0),
                   })),
                 });
-                setMessage(result.ok ? "Series formats and point values saved." : result.error);
+                setMessage(result.ok ? "Series formats saved. Point values were not changed." : result.error);
               });
             }}
           >
             <div>
-              <h3 className="font-display text-base font-semibold uppercase">Series format and points</h3>
+              <h3 className="font-display text-base font-semibold uppercase">Series format</h3>
               <p className="mt-1 text-sm text-muted">
-                Series length is the BO1, BO3, or BO5 setting. Points are the scoring weight for a correct pick,
-                filled in when the bracket is created. Match dates are not used for progression.
+                Series length is the BO1, BO3, or BO5 setting. Changing a series does not change its point value.
+                Match dates are not used for progression.
               </p>
             </div>
             {ordered.map((match) => (
-              <div key={match.id} className="grid gap-2 sm:grid-cols-[1fr_8rem_6rem] sm:items-center">
+              <div key={match.id} className="grid gap-2 sm:grid-cols-[1fr_8rem] sm:items-center">
                 <p className="text-sm text-muted">{matchLabel(match, graph)}</p>
                 <select name={`series-${match.id}`} defaultValue={match.seriesFormat} className={fieldClass}>
                   <option value="bo1">BO1</option>
                   <option value="bo3">BO3</option>
                   <option value="bo5">BO5</option>
                 </select>
-                <input
-                  name={`points-${match.id}`}
-                  type="number"
-                  defaultValue={match.points ?? 0}
-                  aria-label={`${matchLabel(match, graph)} points`}
-                  className={fieldClass}
-                />
               </div>
             ))}
             <button type="submit" disabled={pending} className="rounded-md border border-primary/50 px-4 py-2 text-sm text-primary">
-              Save series and points
+              Save series formats
             </button>
           </form>
 

@@ -14,6 +14,7 @@ import {
 } from "@/lib/bracket/engine";
 import { getLeagueById, getLeagueMatches, getLeagueTeams } from "@/lib/data";
 import { easternLocalToIso, slugify } from "@/lib/eastern-time";
+import { applyScoringPreset, scoringWriteError } from "@/lib/scoring/rounds";
 import { archivedWriteError, publishFields } from "@/lib/tournaments/lifecycle";
 import { scorePick } from "@/lib/scoring";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -142,6 +143,7 @@ export async function updateScoring(
     points_final: number;
     points_champion: number;
   },
+  confirm = false,
 ) {
   const gate = await requireAdmin();
   if (!gate.ok) return gate;
@@ -149,14 +151,109 @@ export async function updateScoring(
   if (!league) return { ok: false as const, error: "League not found." };
   const archived = blockArchived(league);
   if (archived) return archived;
+  const locked = scoringWriteError(league);
+  if (locked) return { ok: false as const, error: locked };
 
   const admin = createAdminClient();
+  const { count } = await admin
+    .from("picks")
+    .select("id", { count: "exact", head: true })
+    .eq("league_id", league.id);
+  if ((count ?? 0) > 0 && !confirm) {
+    return {
+      ok: false as const,
+      needsConfirmation: true,
+      error: `Change scoring for ${league.name}? Saved predictions will be scored with the new values.`,
+    };
+  }
   const { error } = await admin.from("leagues").update(values).eq("id", league.id);
   if (error) return { ok: false as const, error: error.message };
 
-  await recalculateStandings(league.id);
+  if (league.status === "active") await recalculateStandings(league.id);
   revalidateLeague();
+  revalidatePath(`/tournaments/${league.slug}`);
+  revalidatePath(`/tournaments/${league.slug}/leaderboard`);
   return { ok: true as const };
+}
+
+export async function saveTournamentScoring(input: {
+  leagueId: string;
+  mode: "classic" | "double_elimination" | "custom";
+  rounds: Array<{ key: string; points: number }>;
+  championPoints?: number;
+  confirm: boolean;
+}): Promise<ActionResult> {
+  const gate = await requireAdmin();
+  if (!gate.ok) return gate;
+  const league = await getLeagueById(input.leagueId);
+  if (!league) return { ok: false, error: "League not found." };
+  const locked = scoringWriteError(league);
+  if (locked) return { ok: false, error: locked };
+
+  const admin = createAdminClient();
+  const { count } = await admin
+    .from("picks")
+    .select("id", { count: "exact", head: true })
+    .eq("league_id", league.id);
+  if ((count ?? 0) > 0 && !input.confirm) {
+    return {
+      ok: false,
+      needsConfirmation: true,
+      error: `Change scoring for ${league.name}? ${count} saved prediction${count === 1 ? "" : "s"} will be scored with the new values. Other tournaments stay as they are.`,
+    };
+  }
+
+  const matches = (await getLeagueMatches(league.id)).map((match) => fromDbMatch(match));
+  const pointsByKey = new Map(input.rounds.map((round) => [round.key, round.points]));
+  let next = matches.map((match) => {
+    const key = `${match.bracket}:${match.roundNumber}`;
+    const points = pointsByKey.get(key);
+    if (points == null || !Number.isFinite(points) || points < 0) return match;
+    return { ...match, points };
+  });
+  if (input.mode === "classic" || input.mode === "double_elimination") {
+    next = applyScoringPreset(matches, input.mode, league).map((match) => {
+      const key = `${match.bracket}:${match.roundNumber}`;
+      const points = pointsByKey.get(key);
+      return points == null ? match : { ...match, points };
+    });
+  }
+
+  const championPoints =
+    input.championPoints != null && Number.isFinite(input.championPoints)
+      ? input.championPoints
+      : league.points_champion;
+
+  const { error: leagueError } = await admin
+    .from("leagues")
+    .update({
+      scoring_mode: input.mode,
+      points_champion: championPoints,
+    })
+    .eq("id", league.id);
+  if (leagueError) {
+    return {
+      ok: false,
+      error: leagueError.message.includes("scoring_mode")
+        ? "Run migration 006 before saving tournament scoring."
+        : leagueError.message,
+    };
+  }
+
+  for (const match of next) {
+    const { error } = await admin
+      .from("matches")
+      .update({ points: match.points })
+      .eq("id", match.id)
+      .eq("league_id", league.id);
+    if (error) return { ok: false, error: error.message };
+  }
+
+  if (league.status === "active") await recalculateStandings(league.id);
+  revalidateLeague();
+  revalidatePath(`/tournaments/${league.slug}`);
+  revalidatePath(`/tournaments/${league.slug}/leaderboard`);
+  return { ok: true };
 }
 
 export async function updateLeagueDetails(input: {

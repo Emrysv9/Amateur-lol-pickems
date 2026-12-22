@@ -9,7 +9,8 @@ import { countCorrectPicks, scorePick } from "@/lib/scoring";
 import type { League, Match, PickRow, StandingRow, Team } from "@/lib/types";
 import { ACTIVE_LEAGUE_SELECT } from "@/lib/types";
 
-const LEGACY_LEAGUE_SELECT = ACTIVE_LEAGUE_SELECT.replace(", archived_at", "");
+const WITHOUT_SCORING_MODE = ACTIVE_LEAGUE_SELECT.replace(", scoring_mode", "");
+const LEGACY_LEAGUE_SELECT = WITHOUT_SCORING_MODE.replace(", archived_at", "");
 
 async function supabaseOrNull() {
   try {
@@ -24,18 +25,38 @@ async function readLeagues(
   query: (columns: string) => PromiseLike<{ data: unknown; error: { message: string } | null }>,
 ): Promise<League[]> {
   const first = await query(ACTIVE_LEAGUE_SELECT);
-  if (!first.error) return (first.data ?? []) as League[];
-  if (!first.error.message.includes("archived_at")) {
+  if (!first.error) return normalizeLeagues(first.data);
+  const missingScoring = first.error.message.includes("scoring_mode");
+  const missingArchive = first.error.message.includes("archived_at");
+  if (!missingScoring && !missingArchive) {
     console.error(label, first.error.message);
     return [];
   }
-  const second = await query(LEGACY_LEAGUE_SELECT);
-  if (second.error) {
+  const second = await query(missingScoring && !missingArchive ? WITHOUT_SCORING_MODE : LEGACY_LEAGUE_SELECT);
+  if (!second.error) return normalizeLeagues(second.data, { scoring: missingScoring, archive: !missingScoring || missingArchive });
+  if (!second.error.message.includes("archived_at") && !second.error.message.includes("scoring_mode")) {
     console.error(label, second.error.message);
     return [];
   }
-  const rows = Array.isArray(second.data) ? second.data : second.data ? [second.data] : [];
-  return rows.map((row) => ({ ...(row as object), archived_at: null }) as League);
+  const third = await query(LEGACY_LEAGUE_SELECT);
+  if (third.error) {
+    console.error(label, third.error.message);
+    return [];
+  }
+  return normalizeLeagues(third.data, { scoring: true, archive: true });
+}
+
+function normalizeLeagues(
+  data: unknown,
+  missing: { scoring?: boolean; archive?: boolean } = {},
+): League[] {
+  const rows = Array.isArray(data) ? data : data ? [data] : [];
+  return rows.map((row) => {
+    const league = { ...(row as object) } as League;
+    if (missing.archive || league.archived_at === undefined) league.archived_at = null;
+    if (missing.scoring || league.scoring_mode === undefined) league.scoring_mode = null;
+    return league;
+  });
 }
 
 export async function getLeaguesByStatus(status: League["status"]): Promise<League[]> {
@@ -168,7 +189,7 @@ export async function getLeaderboard(league: League): Promise<StandingRow[]> {
     score: scorePick(pick, matches, league),
     username: pick.username,
     avatar_url: pick.avatar_url,
-    correctPicks: countCorrectPicks(pick, matches),
+    correctPicks: countCorrectPicks(pick, matches, league),
     submittedAt: pick.submitted_at,
   }));
 

@@ -40,6 +40,7 @@ export async function TournamentView({ league }: { league: League }) {
       ) : null}
       <TournamentHero
         league={league}
+        matches={matches}
         locked={locked}
         submissionCount={communityRates.submissionCount}
         profile={profile}

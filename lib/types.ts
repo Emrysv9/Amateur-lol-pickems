@@ -1,5 +1,7 @@
 export const ACTIVE_LEAGUE_SELECT =
-  "id, slug, name, description, is_active, lock_at, submissions_locked, points_quarterfinal, points_semifinal, points_final, points_champion, status, format, team_count, starts_at, ends_at, default_series_format, published_at, archived_at";
+  "id, slug, name, description, is_active, lock_at, submissions_locked, points_quarterfinal, points_semifinal, points_final, points_champion, status, format, team_count, starts_at, ends_at, default_series_format, published_at, archived_at, scoring_mode";
+
+export type ScoringMode = "classic" | "double_elimination" | "custom";
 
 export type Round = "quarterfinal" | "semifinal" | "final";
 export type TournamentStatus = "draft" | "active" | "completed" | "archived";
@@ -28,6 +30,7 @@ export type League = {
   default_series_format: SeriesFormat;
   published_at: string | null;
   archived_at: string | null;
+  scoring_mode: ScoringMode | null;
 };
 
 export type Team = {

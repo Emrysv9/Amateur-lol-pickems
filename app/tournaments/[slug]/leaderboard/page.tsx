@@ -36,7 +36,7 @@ export default async function TournamentLeaderboardPage({
       <LeaderboardTable
         league={league}
         rows={rows}
-        decidedCount={decidedPredictionCount(matches)}
+        decidedCount={decidedPredictionCount(matches, league)}
         locked={isLeagueLocked(league)}
       />
     </div>

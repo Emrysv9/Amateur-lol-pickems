@@ -1,20 +1,27 @@
 import type { ReactNode } from "react";
 import { LoginButton } from "@/components/login-button";
-import type { League, PickRow, Profile } from "@/lib/types";
+import type { League, Match, PickRow, Profile } from "@/lib/types";
+import { fromDbMatch } from "@/lib/bracket/engine";
+import { maximumScore, usesMatchScoring } from "@/lib/scoring/rounds";
 
 export function TournamentHero({
   league,
+  matches = [],
   locked,
   submissionCount,
   profile,
   pick,
 }: {
   league: League;
+  matches?: Match[];
   locked: boolean;
   submissionCount: number;
   profile: Profile | null;
   pick: PickRow | null;
 }) {
+  const scoringText = usesMatchScoring(league)
+    ? `Max ${maximumScore(matches.map((match) => fromDbMatch(match)), league)} pts`
+    : `${league.points_quarterfinal}/${league.points_semifinal}/${league.points_final}/${league.points_champion}`;
   const status = userStatus({ profile, pick, locked });
 
   return (
@@ -58,8 +65,7 @@ export function TournamentHero({
           <p className="hidden shrink-0 text-right text-[10px] uppercase tracking-wider text-muted/70 sm:block">
             Scoring
             <span className="mt-0.5 block font-mono normal-case tracking-normal text-muted">
-              {league.points_quarterfinal}/{league.points_semifinal}/
-              {league.points_final}/{league.points_champion}
+              {scoringText}
               {league.team_count ? ` · ${league.team_count} teams` : ""}
             </span>
           </p>
@@ -82,8 +88,7 @@ export function TournamentHero({
         </ul>
 
         <p className="mt-2 font-mono text-[10px] text-muted/70 sm:hidden">
-          Scoring {league.points_quarterfinal}/{league.points_semifinal}/
-          {league.points_final}/{league.points_champion}
+          Scoring {scoringText}
         </p>
 
         {!profile ? (

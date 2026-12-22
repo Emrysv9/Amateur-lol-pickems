@@ -12,6 +12,7 @@ import {
   type GraphMatch,
 } from "@/lib/bracket/engine";
 import { TeamLogo } from "@/components/team-logo";
+import { championshipPoints } from "@/lib/scoring/rounds";
 import type { League, Match, PickRow, Team } from "@/lib/types";
 
 type Mode = "prediction" | "official";
@@ -203,7 +204,10 @@ export function BracketBoard({
               className="absolute"
               style={{ left: layout.champion.x, top: layout.champion.y, width: layout.matchWidth }}
             >
-              <ChampionCard team={teams.find((team) => team.id === championId) ?? null} points={league.points_champion} />
+              <ChampionCard
+                team={teams.find((team) => team.id === championId) ?? null}
+                points={championshipPoints(graph, league)}
+              />
             </div>
           </div>
         </div>

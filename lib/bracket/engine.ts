@@ -546,7 +546,19 @@ export type ScoreLeague = {
   points_semifinal: number;
   points_final: number;
   points_champion: number;
+  scoring_mode?: "classic" | "double_elimination" | "custom" | null;
+  format?: string | null;
 };
+
+function awardsChampionBonus(league: ScoreLeague): boolean {
+  if (league.scoring_mode === "double_elimination") return false;
+  if (league.scoring_mode === "custom" && league.format === "double_elimination") return false;
+  return true;
+}
+
+function usesMatchScoring(league: ScoreLeague): boolean {
+  return league.scoring_mode === "double_elimination" || league.scoring_mode === "custom";
+}
 
 export type ScoreMatch = {
   id: string;
@@ -569,6 +581,7 @@ export function championshipMatch<T extends { id: string; round: string; bracket
 }
 
 export function pointsForGraphMatch(league: ScoreLeague, match: { points: number | null; round: string }): number {
+  if (usesMatchScoring(league)) return match.points != null && Number.isFinite(match.points) ? match.points : 0;
   if (match.points != null && Number.isFinite(match.points)) return match.points;
   if (match.round === "quarterfinal") return league.points_quarterfinal;
   if (match.round === "semifinal") return league.points_semifinal;
@@ -589,7 +602,7 @@ export function scoreGraph(
     }
   }
   const final = championshipMatch(matches);
-  if (final?.winnerId && pick.championTeamId === final.winnerId) {
+  if (awardsChampionBonus(league) && final?.winnerId && pick.championTeamId === final.winnerId) {
     score += league.points_champion;
   }
   return score;
@@ -600,21 +613,22 @@ export function countCorrectGraph(
   matches: ScoreMatch[],
   league: ScoreLeague,
 ): number {
-  void league;
   let correct = 0;
   for (const match of matches) {
     if (!match.winnerId) continue;
     if (pick.selections[match.id] === match.winnerId) correct += 1;
   }
   const final = championshipMatch(matches);
-  if (final?.winnerId && pick.championTeamId === final.winnerId) correct += 1;
+  if (awardsChampionBonus(league) && final?.winnerId && pick.championTeamId === final.winnerId) {
+    correct += 1;
+  }
   return correct;
 }
 
-export function decidedGraphCount(matches: ScoreMatch[]): number {
+export function decidedGraphCount(matches: ScoreMatch[], league?: ScoreLeague): number {
   let count = matches.filter((match) => match.winnerId).length;
   const final = championshipMatch(matches);
-  if (final?.winnerId) count += 1;
+  if ((!league || awardsChampionBonus(league)) && final?.winnerId) count += 1;
   return count;
 }
 

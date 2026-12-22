@@ -25,15 +25,15 @@ export function scorePick(pick: PickRow, matches: Match[], league: League): numb
   );
 }
 
-export function decidedPredictionCount(matches: Match[]): number {
-  return decidedGraphCount(matches.map(toScoreMatch));
+export function decidedPredictionCount(matches: Match[], league?: League): number {
+  return decidedGraphCount(matches.map(toScoreMatch), league);
 }
 
-export function countCorrectPicks(pick: PickRow, matches: Match[]): number {
+export function countCorrectPicks(pick: PickRow, matches: Match[], league?: League): number {
   return countCorrectGraph(
     { selections: pick.selections, championTeamId: pick.champion_team_id },
     matches.map(toScoreMatch),
-    {
+    league ?? {
       points_quarterfinal: 0,
       points_semifinal: 0,
       points_final: 0,

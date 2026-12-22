@@ -40,8 +40,21 @@ export type ScoringRound = {
   matchIds: string[];
 };
 
-export function usesMatchScoring(league: { scoring_mode?: string | null }): boolean {
-  return league.scoring_mode === "double_elimination" || league.scoring_mode === "custom";
+export function usesDoubleEliminationScoring(league: {
+  scoring_mode?: string | null;
+  format?: string | null;
+}): boolean {
+  return (
+    league.scoring_mode === "double_elimination" ||
+    (league.scoring_mode === "custom" && league.format === "double_elimination")
+  );
+}
+
+export function usesMatchScoring(league: {
+  scoring_mode?: string | null;
+  format?: string | null;
+}): boolean {
+  return usesDoubleEliminationScoring(league) || league.scoring_mode === "custom";
 }
 
 export function awardsChampionBonus(league: {
@@ -51,6 +64,31 @@ export function awardsChampionBonus(league: {
   if (league.scoring_mode === "double_elimination") return false;
   if (league.scoring_mode === "custom" && league.format === "double_elimination") return false;
   return true;
+}
+
+export function activeScoringLabel(league: {
+  scoring_mode?: string | null;
+  format?: string | null;
+  team_count?: number | null;
+}): string {
+  if (league.scoring_mode == null) {
+    if (league.format === "single_elimination" && league.team_count === 8) return "Classic 8-Team";
+    return "Original";
+  }
+  if (league.scoring_mode === "classic" || (league.format === "single_elimination" && league.team_count === 8 && league.scoring_mode !== "custom")) {
+    return "Classic 8-Team";
+  }
+  if (league.scoring_mode === "double_elimination" || (league.format === "double_elimination" && league.team_count === 16 && league.scoring_mode !== "custom")) {
+    return "16-Team Double Elimination";
+  }
+  if (league.format === "double_elimination") return "Double Elimination";
+  return "Round-based";
+}
+
+export function defaultScoringMode(teamCount: number, format: string | null | undefined): ScoringMode {
+  if (format === "single_elimination" && teamCount === 8) return "classic";
+  if (format === "double_elimination" && teamCount === 16) return "double_elimination";
+  return "custom";
 }
 
 export function scoringLocked(
@@ -107,7 +145,7 @@ export function scoringRoundLabel(match: GraphMatch, matches: GraphMatch[]): str
   const same = matches.filter((item) => item.bracket === match.bracket);
   const maxRound = Math.max(...same.map((item) => item.roundNumber));
   if (match.bracket === "lower") {
-    if (match.roundNumber === maxRound) return "Lower Finals";
+    if (match.roundNumber === maxRound) return "Lower Final";
     if (match.roundNumber === maxRound - 1 && maxRound >= 3) return "Lower Semifinals";
     if (match.roundNumber === maxRound - 2 && maxRound >= 4) return "Lower Quarterfinals";
     return `Lower Round ${match.roundNumber}`;
@@ -118,7 +156,10 @@ export function scoringRoundLabel(match: GraphMatch, matches: GraphMatch[]): str
   return `Upper Round ${match.roundNumber}`;
 }
 
-function effectivePoints(match: GraphMatch, league: ScoringLeague): number {
+function effectivePoints(match: GraphMatch, matches: GraphMatch[], league: ScoringLeague): number {
+  if (usesDoubleEliminationScoring(league)) {
+    return match.points ?? doubleEliminationPoints(match, matches);
+  }
   if (usesMatchScoring(league)) return match.points ?? 0;
   return pointsForGraphMatch(league, match);
 }
@@ -142,7 +183,7 @@ export function scoringRounds(matches: GraphMatch[], league: ScoringLeague): Sco
 
   const rounds = order.map((key) => {
     const group = groups.get(key)!;
-    const points = group.map((match) => effectivePoints(match, league));
+    const points = group.map((match) => effectivePoints(match, matches, league));
     const formats = new Set(group.map((match) => match.seriesFormat));
     return {
       key,
@@ -172,7 +213,7 @@ export function scoringRounds(matches: GraphMatch[], league: ScoringLeague): Sco
 }
 
 export function maximumScore(matches: GraphMatch[], league: ScoringLeague): number {
-  const matchPoints = matches.reduce((sum, match) => sum + effectivePoints(match, league), 0);
+  const matchPoints = matches.reduce((sum, match) => sum + effectivePoints(match, matches, league), 0);
   return matchPoints + (awardsChampionBonus(league) ? league.points_champion : 0);
 }
 
@@ -228,16 +269,21 @@ export function applyScoringPreset(
     if (mode === "double_elimination" || (mode === "custom" && league.format === "double_elimination")) {
       return {
         ...match,
-        points: mode === "custom" ? (match.points ?? doubleEliminationPoints(match, matches)) : doubleEliminationPoints(match, matches),
-        seriesFormat:
-          mode === "double_elimination" ? defaultDoubleSeries(match, matches) : match.seriesFormat,
+        points: doubleEliminationPoints(match, matches),
       };
     }
-    if (mode === "classic") {
+    if (mode === "classic" || (mode === "custom" && league.format !== "double_elimination")) {
       return { ...match, points: classicPoints(match, matches, league) };
     }
     return match;
   });
+}
+
+export function applyDefaultDoubleSeries(matches: GraphMatch[]): GraphMatch[] {
+  return matches.map((match) => ({
+    ...match,
+    seriesFormat: defaultDoubleSeries(match, matches),
+  }));
 }
 
 export function preserveRoundPoints(previous: GraphMatch[], next: GraphMatch[]): GraphMatch[] {
@@ -259,7 +305,7 @@ export function preserveRoundPoints(previous: GraphMatch[], next: GraphMatch[]):
 export function championshipPoints(matches: GraphMatch[], league: ScoringLeague): number {
   if (!awardsChampionBonus(league)) {
     const final = championshipMatch(matches);
-    return final ? effectivePoints(final, league) : 0;
+    return final ? effectivePoints(final, matches, league) : 0;
   }
   return league.points_champion;
 }

@@ -10,6 +10,7 @@ function toScoreMatch(match: Match): ScoreMatch {
   return {
     id: match.id,
     round: match.round,
+    roundNumber: match.round_number,
     bracket: match.bracket,
     points: match.points,
     winnerId: match.winner_id,

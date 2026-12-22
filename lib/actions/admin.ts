@@ -14,7 +14,7 @@ import {
 } from "@/lib/bracket/engine";
 import { getLeagueById, getLeagueMatches, getLeagueTeams } from "@/lib/data";
 import { easternLocalToIso, slugify } from "@/lib/eastern-time";
-import { applyScoringPreset, scoringWriteError } from "@/lib/scoring/rounds";
+import { scoringWriteError } from "@/lib/scoring/rounds";
 import { archivedWriteError, publishFields } from "@/lib/tournaments/lifecycle";
 import { scorePick } from "@/lib/scoring";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -35,6 +35,7 @@ function revalidateLeague() {
   revalidatePath("/admin");
   revalidatePath("/tournaments");
   revalidatePath("/archives");
+  revalidatePath("/hall-of-fame");
   revalidatePath("/leaderboard");
 }
 
@@ -149,6 +150,12 @@ export async function updateScoring(
   if (!gate.ok) return gate;
   const league = await getLeagueById(leagueId);
   if (!league) return { ok: false as const, error: "League not found." };
+  if (league.format === "double_elimination" && league.scoring_mode != null) {
+    return { ok: false as const, error: "This tournament uses double-elimination scoring." };
+  }
+  if (league.scoring_mode === "custom" || league.scoring_mode === "double_elimination") {
+    return { ok: false as const, error: "This tournament uses round-based scoring." };
+  }
   const archived = blockArchived(league);
   if (archived) return archived;
   const locked = scoringWriteError(league);
@@ -169,6 +176,24 @@ export async function updateScoring(
   const { error } = await admin.from("leagues").update(values).eq("id", league.id);
   if (error) return { ok: false as const, error: error.message };
 
+  const matches = await getLeagueMatches(league.id);
+  for (const match of matches) {
+    const points =
+      match.round === "quarterfinal"
+        ? values.points_quarterfinal
+        : match.round === "semifinal"
+          ? values.points_semifinal
+          : match.round === "final"
+            ? values.points_final
+            : match.points;
+    const { error: matchError } = await admin
+      .from("matches")
+      .update({ points })
+      .eq("id", match.id)
+      .eq("league_id", league.id);
+    if (matchError) return { ok: false as const, error: matchError.message };
+  }
+
   if (league.status === "active") await recalculateStandings(league.id);
   revalidateLeague();
   revalidatePath(`/tournaments/${league.slug}`);
@@ -187,6 +212,12 @@ export async function saveTournamentScoring(input: {
   if (!gate.ok) return gate;
   const league = await getLeagueById(input.leagueId);
   if (!league) return { ok: false, error: "League not found." };
+  if (input.mode === "classic") {
+    return { ok: false, error: "Classic scoring is saved from the classic scoring fields." };
+  }
+  if (league.format === "single_elimination" && league.team_count === 8 && league.scoring_mode !== "custom") {
+    return { ok: false, error: "This tournament uses classic 8-team scoring." };
+  }
   const locked = scoringWriteError(league);
   if (locked) return { ok: false, error: locked };
 
@@ -205,29 +236,25 @@ export async function saveTournamentScoring(input: {
 
   const matches = (await getLeagueMatches(league.id)).map((match) => fromDbMatch(match));
   const pointsByKey = new Map(input.rounds.map((round) => [round.key, round.points]));
-  let next = matches.map((match) => {
+  const next = matches.map((match) => {
     const key = `${match.bracket}:${match.roundNumber}`;
     const points = pointsByKey.get(key);
     if (points == null || !Number.isFinite(points) || points < 0) return match;
     return { ...match, points };
   });
-  if (input.mode === "classic" || input.mode === "double_elimination") {
-    next = applyScoringPreset(matches, input.mode, league).map((match) => {
-      const key = `${match.bracket}:${match.roundNumber}`;
-      const points = pointsByKey.get(key);
-      return points == null ? match : { ...match, points };
-    });
-  }
 
+  const keepLegacy = league.scoring_mode == null;
   const championPoints =
-    input.championPoints != null && Number.isFinite(input.championPoints)
-      ? input.championPoints
-      : league.points_champion;
+    !keepLegacy && league.format === "double_elimination"
+      ? 0
+      : input.championPoints != null && Number.isFinite(input.championPoints)
+        ? input.championPoints
+        : league.points_champion;
 
   const { error: leagueError } = await admin
     .from("leagues")
     .update({
-      scoring_mode: input.mode,
+      ...(keepLegacy ? {} : { scoring_mode: input.mode }),
       points_champion: championPoints,
     })
     .eq("id", league.id);

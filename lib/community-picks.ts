@@ -4,8 +4,9 @@ import {
   isLegacyEightTeamBracket,
   matchLabel,
   openingMatchIds,
-} from "@/lib/bracket/engine";
-import type { Match, Team } from "@/lib/types";
+  predictBracket,
+} from "./bracket/engine.ts";
+import type { Match, Team } from "./types.ts";
 
 export type CommunityMatchup = {
   id: string;
@@ -36,13 +37,29 @@ export type CommunityPickInput = {
   championTeamId?: string | null;
 };
 
+export type CommunityPairingRate = {
+  matchId: string;
+  teamLowId: string;
+  teamHighId: string;
+  lowWins: number;
+  highWins: number;
+  sampleSize: number;
+};
+
 export type CommunityPickRates = {
   submissionCount: number;
   matchups: CommunityMatchup[];
+  matchRates: CommunityPairingRate[];
   mostPickedChampion: OwnershipRow | null;
   championOwnership: OwnershipRow[];
   finalistOwnership: OwnershipRow[];
   finalFourOwnership: OwnershipRow[];
+};
+
+export type DisplayedPairingRate = {
+  teamAPercent: number;
+  teamBPercent: number;
+  sampleSize: number;
 };
 
 function teamName(teams: Team[], id: string | null) {
@@ -60,6 +77,67 @@ function percents(a: number, b: number): [number, number] {
   if (total === 0) return [0, 0];
   const teamA = Math.round((a / total) * 100);
   return [teamA, 100 - teamA];
+}
+
+function orderedPair(teamAId: string, teamBId: string): [string, string] {
+  return teamAId < teamBId ? [teamAId, teamBId] : [teamBId, teamAId];
+}
+
+export function lookupDisplayedPairingRate(
+  rates: CommunityPairingRate[],
+  matchId: string,
+  teamAId: string | null,
+  teamBId: string | null,
+): DisplayedPairingRate | null {
+  if (!teamAId || !teamBId || teamAId === teamBId) return null;
+  const [teamLowId, teamHighId] = orderedPair(teamAId, teamBId);
+  const pairing = rates.find(
+    (rate) =>
+      rate.matchId === matchId && rate.teamLowId === teamLowId && rate.teamHighId === teamHighId,
+  );
+  if (!pairing || pairing.sampleSize === 0) {
+    return { teamAPercent: 0, teamBPercent: 0, sampleSize: 0 };
+  }
+  const teamAWins = teamAId === teamLowId ? pairing.lowWins : pairing.highWins;
+  const teamBWins = teamBId === teamLowId ? pairing.lowWins : pairing.highWins;
+  const [teamAPercent, teamBPercent] = percents(teamAWins, teamBWins);
+  return { teamAPercent, teamBPercent, sampleSize: pairing.sampleSize };
+}
+
+export function computeMatchCommunityRates(
+  matches: Match[],
+  picks: CommunityPickInput[],
+): CommunityPairingRate[] {
+  const graph = matches.map((match) => fromDbMatch(match));
+  const counts = new Map<string, CommunityPairingRate>();
+
+  for (const pick of picks) {
+    const predicted = predictBracket(graph, pick.selections);
+    for (const match of graph) {
+      const slot = predicted.slots.get(match.id);
+      const teamAId = slot?.teamAId ?? null;
+      const teamBId = slot?.teamBId ?? null;
+      const winnerId = pick.selections[match.id] ?? slot?.winnerId ?? null;
+      if (!teamAId || !teamBId || teamAId === teamBId) continue;
+      if (winnerId !== teamAId && winnerId !== teamBId) continue;
+      const [teamLowId, teamHighId] = orderedPair(teamAId, teamBId);
+      const key = `${match.id}:${teamLowId}:${teamHighId}`;
+      const current = counts.get(key) ?? {
+        matchId: match.id,
+        teamLowId,
+        teamHighId,
+        lowWins: 0,
+        highWins: 0,
+        sampleSize: 0,
+      };
+      if (winnerId === teamLowId) current.lowWins += 1;
+      else current.highWins += 1;
+      current.sampleSize += 1;
+      counts.set(key, current);
+    }
+  }
+
+  return [...counts.values()];
 }
 
 function byRound(matches: Match[]) {
@@ -162,6 +240,7 @@ export function computeCommunityPickRates(
   return {
     submissionCount: picks.length,
     matchups,
+    matchRates: computeMatchCommunityRates(matches, picks),
     mostPickedChampion: championOwnership[0] ?? null,
     championOwnership,
     finalistOwnership,
@@ -232,6 +311,7 @@ function computeFlexibleRates(
   return {
     submissionCount: picks.length,
     matchups,
+    matchRates: computeMatchCommunityRates(matches, picks),
     mostPickedChampion: championOwnership[0] ?? null,
     championOwnership,
     finalistOwnership,

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { BracketPicker } from "@/components/bracket-picker";
-import { getLeagueBySlug, getLeagueMatches, getLeagueTeams, getLockedUserPick } from "@/lib/data";
+import { getCommunityPickRates, getLeagueBySlug, getLeagueMatches, getLeagueTeams, getLockedUserPick } from "@/lib/data";
 import { isLeagueLocked } from "@/lib/types";
 
 export default async function TournamentPlayerPage({
@@ -20,6 +20,7 @@ export default async function TournamentPlayerPage({
     getLeagueTeams(league.id),
     getLeagueMatches(league.id),
   ]);
+  const communityRates = await getCommunityPickRates(league.id, matches, teams);
 
   return (
     <div className="space-y-5">
@@ -47,6 +48,7 @@ export default async function TournamentPlayerPage({
         locked
         signedIn={false}
         viewingName={pick.username}
+        matchRates={communityRates.matchRates}
       />
     </div>
   );

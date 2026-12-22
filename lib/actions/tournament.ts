@@ -19,7 +19,12 @@ import {
 } from "@/lib/bracket/engine";
 import { getLeagueById, getLeagueMatches, getLeagueTeams } from "@/lib/data";
 import { easternLocalToIso, slugify } from "@/lib/eastern-time";
-import { applyScoringPreset, preserveRoundPoints } from "@/lib/scoring/rounds";
+import {
+  applyDefaultDoubleSeries,
+  applyScoringPreset,
+  defaultScoringMode,
+  preserveRoundPoints,
+} from "@/lib/scoring/rounds";
 import { archiveFields, archivedWriteError, publishFields, restoreFields } from "@/lib/tournaments/lifecycle";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { League, Match } from "@/lib/types";
@@ -40,6 +45,7 @@ function touch(league: League) {
   revalidatePath("/admin");
   revalidatePath("/tournaments");
   revalidatePath("/archives");
+  revalidatePath("/hall-of-fame");
   revalidatePath("/");
   revalidatePath(`/tournaments/${league.slug}`);
   revalidatePath(`/tournaments/${league.slug}/leaderboard`);
@@ -110,14 +116,21 @@ export async function createTournamentDraft(input: {
     startsAt,
     endsAt,
     seriesFormat: input.seriesFormat,
-    points: { quarterfinal: 1, semifinal: 2, final: 4, champion: input.format === "double_elimination" ? 0 : 8 },
+    points: {
+      quarterfinal: 1,
+      semifinal: 2,
+      final: 4,
+      champion: input.format === "double_elimination" ? 0 : 8,
+    },
   });
-  const scoringMode = input.format === "double_elimination" ? "double_elimination" : "classic";
+  const scoringMode = defaultScoringMode(input.teamCount, input.format);
   const scoredMatches = applyScoringPreset(plan.matches, scoringMode, {
     ...plan.league,
     scoring_mode: scoringMode,
     format: input.format,
   });
+  const preparedMatches =
+    input.format === "double_elimination" ? applyDefaultDoubleSeries(scoredMatches) : scoredMatches;
 
   const admin = createAdminClient();
   const { data: league, error: leagueError } = await admin
@@ -148,7 +161,7 @@ export async function createTournamentDraft(input: {
   }
 
   const matches = assignMatchIds(
-    withTeams(scoredMatches, teams),
+    withTeams(preparedMatches, teams),
     () => crypto.randomUUID(),
   );
   const saveError = await persist(league.id, matches, true);
@@ -214,7 +227,7 @@ export async function regenerateBracket(input: {
     prepared = preserveRoundPoints(previous, generated);
   } else if (gate.league.scoring_mode === "classic" || gate.league.scoring_mode === "double_elimination") {
     prepared = applyScoringPreset(generated, gate.league.scoring_mode, gate.league);
-  } else if (input.format === "double_elimination" && gate.league.scoring_mode == null) {
+  } else if (gate.league.scoring_mode == null) {
     prepared = generated;
   }
   const matches = assignMatchIds(withTeams(prepared, teams), () => crypto.randomUUID());

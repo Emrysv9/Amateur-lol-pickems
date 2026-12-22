@@ -1,10 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { saveBracketPick } from "@/lib/actions/picks";
 import { isLegacyEightTeamBracket } from "@/lib/bracket/engine";
 import { BracketBoard } from "@/components/bracket-board";
+import { MatchPickRate, MatchPickRateEmpty } from "@/components/match-pick-rate";
 import { TeamLogo } from "@/components/team-logo";
+import {
+  lookupDisplayedPairingRate,
+  type CommunityPairingRate,
+} from "@/lib/community-picks";
 import type { League, Match, PickRow, Team } from "@/lib/types";
 
 type Props = {
@@ -15,6 +21,7 @@ type Props = {
   locked: boolean;
   signedIn: boolean;
   viewingName?: string | null;
+  matchRates?: CommunityPairingRate[];
 };
 
 function teamName(teams: Team[], id: string | null) {
@@ -37,7 +44,9 @@ function LegacyBracketPicker({
   locked,
   signedIn,
   viewingName,
+  matchRates = [],
 }: Props) {
+  const router = useRouter();
   const [selections, setSelections] = useState<Record<string, string>>(
     existing?.selections ?? {},
   );
@@ -137,6 +146,7 @@ function LegacyBracketPicker({
       else {
         setSavedOnce(true);
         setMessage("Changes saved.");
+        router.refresh();
       }
     });
   }
@@ -198,6 +208,12 @@ function LegacyBracketPicker({
                 teamBId={match.team_b_id}
                 selectedId={selections[match.id] ?? null}
                 teams={teams}
+                rate={lookupDisplayedPairingRate(
+                  matchRates,
+                  match.id,
+                  match.team_a_id,
+                  match.team_b_id,
+                )}
                 disabled={locked}
                 onPick={(teamId) =>
                   pickWinner(match, teamId, downstreamFrom(match.id))
@@ -230,6 +246,12 @@ function LegacyBracketPicker({
                 teamBId={entry.teamB}
                 selectedId={selections[entry.match.id] ?? null}
                 teams={teams}
+                rate={lookupDisplayedPairingRate(
+                  matchRates,
+                  entry.match.id,
+                  entry.teamA,
+                  entry.teamB,
+                )}
                 disabled={locked || !entry.teamA || !entry.teamB}
                 onPick={(teamId) =>
                   pickWinner(entry.match, teamId, downstreamFrom(entry.match.id))
@@ -253,6 +275,12 @@ function LegacyBracketPicker({
                 teamBId={entry.teamB}
                 selectedId={selections[entry.match.id] ?? null}
                 teams={teams}
+                rate={lookupDisplayedPairingRate(
+                  matchRates,
+                  entry.match.id,
+                  entry.teamA,
+                  entry.teamB,
+                )}
                 disabled={locked || !entry.teamA || !entry.teamB}
                 onPick={(teamId) =>
                   pickWinner(entry.match, teamId, downstreamFrom(entry.match.id))
@@ -332,6 +360,7 @@ function MatchCard({
   teamBId,
   selectedId,
   teams,
+  rate,
   disabled,
   onPick,
 }: {
@@ -340,6 +369,7 @@ function MatchCard({
   teamBId: string | null;
   selectedId: string | null;
   teams: Team[];
+  rate: ReturnType<typeof lookupDisplayedPairingRate>;
   disabled: boolean;
   onPick: (teamId: string) => void;
 }) {
@@ -349,21 +379,26 @@ function MatchCard({
         <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted">
           {label}
         </span>
-        {selectedId ? (
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-primary">
-            Advanced
-          </span>
-        ) : (
-          <span className="text-[10px] uppercase tracking-wider text-muted/60">
-            Pick winner
-          </span>
-        )}
+        <span className="flex items-center gap-2">
+          <MatchPickRateEmpty rate={rate} />
+          {selectedId ? (
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-primary">
+              Advanced
+            </span>
+          ) : (
+            <span className="text-[10px] uppercase tracking-wider text-muted/60">
+              Pick winner
+            </span>
+          )}
+        </span>
       </div>
       <TeamRow
         teamId={teamAId}
         selected={selectedId === teamAId}
         eliminated={Boolean(selectedId && selectedId !== teamAId)}
         teams={teams}
+        rate={rate}
+        side="a"
         disabled={disabled || !teamAId}
         onPick={onPick}
       />
@@ -373,6 +408,8 @@ function MatchCard({
         selected={selectedId === teamBId}
         eliminated={Boolean(selectedId && selectedId !== teamBId)}
         teams={teams}
+        rate={rate}
+        side="b"
         disabled={disabled || !teamBId}
         onPick={onPick}
       />
@@ -385,6 +422,8 @@ function TeamRow({
   selected,
   eliminated,
   teams,
+  rate,
+  side,
   disabled,
   onPick,
 }: {
@@ -392,6 +431,8 @@ function TeamRow({
   selected: boolean;
   eliminated: boolean;
   teams: Team[];
+  rate: ReturnType<typeof lookupDisplayedPairingRate>;
+  side: "a" | "b";
   disabled: boolean;
   onPick: (teamId: string) => void;
 }) {
@@ -425,6 +466,7 @@ function TeamRow({
           {team?.name ?? "TBD"}
         </span>
       </span>
+      <MatchPickRate rate={rate} side={side} />
       {selected ? (
         <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider text-primary">
           Adv

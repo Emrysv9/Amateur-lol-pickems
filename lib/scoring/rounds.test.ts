@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { generateBracket, scoreGraph, withTeams, type GraphMatch } from "../bracket/engine.ts";
 import {
+  activeScoringLabel,
+  applyDefaultDoubleSeries,
   applyScoringPreset,
   defaultDoubleSeries,
+  defaultScoringMode,
   maximumScore,
   scoringLocked,
   scoringRounds,
@@ -64,7 +67,7 @@ test("double-elimination defaults total 75 and label each 16-team round", () => 
       ["Lower Round 3", 2, 3],
       ["Lower Quarterfinals", 2, 4],
       ["Lower Semifinals", 1, 5],
-      ["Lower Finals", 1, 6],
+      ["Lower Final", 1, 6],
       ["Grand Final", 1, 10],
     ],
   );
@@ -178,6 +181,125 @@ test("scoring one tournament does not change another tournament's maximum", () =
     maximumScore(academy, { ...LEGACY, scoring_mode: "classic" }),
   );
   assert.equal(academy.every((match, index) => match.points === academy[index].points), true);
+});
+
+test("saved double-elimination scoring ignores single-elimination point columns", () => {
+  const league = {
+    points_quarterfinal: 1,
+    points_semifinal: 2,
+    points_final: 4,
+    points_champion: 8,
+    scoring_mode: "double_elimination" as const,
+    format: "double_elimination",
+  };
+  const matches = applyScoringPreset(bracket("double_elimination", 16), "double_elimination", league);
+  assert.equal(maximumScore(matches, league), 75);
+  const changedSingle = {
+    ...league,
+    points_quarterfinal: 50,
+    points_semifinal: 60,
+    points_final: 70,
+    points_champion: 80,
+  };
+  assert.equal(maximumScore(matches, changedSingle), 75);
+  const decidedMatches = decided(matches);
+  const grand = decidedMatches.find((match) => match.bracket === "grand_final")!;
+  assert.equal(
+    scoreGraph(
+      { selections: { [grand.id]: grand.winnerId! }, championTeamId: grand.winnerId },
+      decidedMatches,
+      changedSingle,
+    ),
+    10,
+  );
+});
+
+test("legacy double-elimination tournaments keep original scoring until saved", () => {
+  const matches = bracket("double_elimination", 16);
+  const league = {
+    points_quarterfinal: 1,
+    points_semifinal: 2,
+    points_final: 4,
+    points_champion: 8,
+    scoring_mode: null,
+    format: "double_elimination",
+  };
+  const original = maximumScore(matches, league);
+  assert.equal(maximumScore(matches, league), original);
+  assert.equal(scoringRounds(matches, league).some((round) => round.key === "champion"), true);
+  assert.equal(activeScoringLabel({ ...league, team_count: 16 }), "Original");
+  const activated = applyScoringPreset(matches, "double_elimination", {
+    ...league,
+    scoring_mode: "double_elimination",
+    points_champion: 0,
+  });
+  assert.equal(
+    maximumScore(activated, { ...league, scoring_mode: "double_elimination", points_champion: 0 }),
+    75,
+  );
+});
+
+test("new tournaments select one scoring format from structure", () => {
+  assert.equal(defaultScoringMode(8, "single_elimination"), "classic");
+  assert.equal(defaultScoringMode(16, "double_elimination"), "double_elimination");
+  assert.equal(defaultScoringMode(4, "single_elimination"), "custom");
+  assert.equal(defaultScoringMode(4, "double_elimination"), "custom");
+  assert.equal(defaultScoringMode(16, "single_elimination"), "custom");
+  assert.equal(
+    activeScoringLabel({ scoring_mode: "classic", format: "single_elimination", team_count: 8 }),
+    "Classic 8-Team",
+  );
+  assert.equal(
+    activeScoringLabel({
+      scoring_mode: "double_elimination",
+      format: "double_elimination",
+      team_count: 16,
+    }),
+    "16-Team Double Elimination",
+  );
+  assert.equal(
+    activeScoringLabel({ scoring_mode: null, format: "single_elimination", team_count: 8 }),
+    "Classic 8-Team",
+  );
+});
+
+test("scoring presets leave series format unchanged", () => {
+  const matches = bracket("double_elimination", 16).map((match) => ({
+    ...match,
+    seriesFormat: "bo1" as const,
+  }));
+  const scored = applyScoringPreset(matches, "double_elimination", {
+    ...LEGACY,
+    scoring_mode: "double_elimination",
+    format: "double_elimination",
+  });
+  assert.equal(scored.every((match) => match.seriesFormat === "bo1"), true);
+  const withDefaults = applyDefaultDoubleSeries(scored);
+  assert.equal(withDefaults.find((match) => match.bracket === "grand_final")?.seriesFormat, "bo5");
+  assert.equal(withDefaults.find((match) => match.id === "UB-R1-1")?.seriesFormat, "bo3");
+});
+
+test("single-elimination scoring stays on quarters, semis, finals, and champion", () => {
+  const league = {
+    points_quarterfinal: 1,
+    points_semifinal: 2,
+    points_final: 4,
+    points_champion: 8,
+    scoring_mode: null,
+    format: "single_elimination",
+  };
+  const matches = bracket("single_elimination", 8);
+  assert.equal(maximumScore(matches, league), 20);
+  const rounds = scoringRounds(matches, league);
+  assert.deepEqual(
+    rounds.map((round) => [round.round, round.points]),
+    [
+      ["Quarterfinals", 1],
+      ["Semifinals", 2],
+      ["Final", 4],
+      ["Champion", 8],
+    ],
+  );
 });
 
 test("legacy scoring stays on the original formula when scoring_mode is empty", () => {

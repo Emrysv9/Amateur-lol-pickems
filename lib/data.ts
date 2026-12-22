@@ -5,6 +5,7 @@ import {
 } from "@/lib/community-picks";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { buildHallOfFame, type HallOfFameEntry } from "@/lib/hall-of-fame";
 import { countCorrectPicks, scorePick } from "@/lib/scoring";
 import type { League, Match, PickRow, StandingRow, Team } from "@/lib/types";
 import { ACTIVE_LEAGUE_SELECT } from "@/lib/types";
@@ -212,6 +213,45 @@ export async function getLeaderboard(league: League): Promise<StandingRow[]> {
   }));
 }
 
+export async function getHallOfFame(): Promise<HallOfFameEntry[]> {
+  const leagues = await getLeaguesByStatus("archived");
+  const tournaments = await Promise.all(
+    leagues.map(async (league) => {
+      const [matches, picks, board] = await Promise.all([
+        getLeagueMatches(league.id),
+        getLeaguePicksWithProfiles(league.id),
+        getLeaderboard(league),
+      ]);
+      const rankByUser = new Map(board.map((row) => [row.user_id, row]));
+      return {
+        leagueId: league.id,
+        slug: league.slug,
+        name: league.name,
+        status: league.status,
+        matches: matches.map((match) => ({ id: match.id, winnerId: match.winner_id })),
+        picks: picks.map((pick) => {
+          const standing = rankByUser.get(pick.user_id);
+          return {
+            userId: pick.user_id,
+            discordId: pick.discord_id,
+            username: pick.username,
+            avatarUrl: pick.avatar_url,
+            selections: pick.selections,
+            score: standing?.score ?? 0,
+            rank: standing?.rank ?? board.length + 1,
+          };
+        }),
+      };
+    }),
+  );
+  return buildHallOfFame(tournaments);
+}
+
+export async function getHallOfFamePlayer(userId: string): Promise<HallOfFameEntry | null> {
+  const rows = await getHallOfFame();
+  return rows.find((row) => row.userId === userId) ?? null;
+}
+
 export async function getLockedUserPick(
   leagueId: string,
   userId: string,
@@ -223,6 +263,7 @@ export async function getLockedUserPick(
 type PickWithProfile = PickRow & {
   username: string;
   avatar_url: string | null;
+  discord_id: string | null;
 };
 
 async function getLeaguePicksWithProfiles(leagueId: string): Promise<PickWithProfile[]> {
@@ -231,15 +272,15 @@ async function getLeaguePicksWithProfiles(leagueId: string): Promise<PickWithPro
     const { data } = await admin
       .from("picks")
       .select(
-        "id, league_id, user_id, champion_team_id, selections, submitted_at, users (username, avatar_url)",
+        "id, league_id, user_id, champion_team_id, selections, submitted_at, users (username, avatar_url, discord_id)",
       )
       .eq("league_id", leagueId);
 
     type Row = Omit<PickRow, "selections"> & {
       selections: unknown;
       users:
-        | { username: string; avatar_url: string | null }
-        | { username: string; avatar_url: string | null }[]
+        | { username: string; avatar_url: string | null; discord_id?: string | null }
+        | { username: string; avatar_url: string | null; discord_id?: string | null }[]
         | null;
     };
 
@@ -254,6 +295,7 @@ async function getLeaguePicksWithProfiles(leagueId: string): Promise<PickWithPro
         submitted_at: row.submitted_at,
         username: profile?.username ?? "Summoner",
         avatar_url: profile?.avatar_url ?? null,
+        discord_id: profile?.discord_id ?? null,
       };
     });
   } catch {

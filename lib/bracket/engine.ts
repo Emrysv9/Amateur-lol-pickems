@@ -525,7 +525,7 @@ export function matchLabel(match: GraphMatch, matches: GraphMatch[]): string {
   const maxRound = Math.max(...same.map((item) => item.roundNumber));
   const prefix = match.bracket === "lower" ? "Lower" : "Upper";
   const peers = same.filter((item) => item.roundNumber === match.roundNumber).length;
-  if (match.roundNumber === maxRound) return match.bracket === "lower" ? "Lower Finals" : "Upper Final";
+  if (match.roundNumber === maxRound) return match.bracket === "lower" ? "Lower Final" : "Upper Final";
   if (match.roundNumber === maxRound - 1 && maxRound >= 3) {
     return peers > 1 ? `${prefix} Semifinal ${match.slot}` : `${prefix} Semifinal`;
   }
@@ -550,6 +550,13 @@ export type ScoreLeague = {
   format?: string | null;
 };
 
+function usesDoubleEliminationScoring(league: ScoreLeague): boolean {
+  return (
+    league.scoring_mode === "double_elimination" ||
+    (league.scoring_mode === "custom" && league.format === "double_elimination")
+  );
+}
+
 function awardsChampionBonus(league: ScoreLeague): boolean {
   if (league.scoring_mode === "double_elimination") return false;
   if (league.scoring_mode === "custom" && league.format === "double_elimination") return false;
@@ -557,12 +564,31 @@ function awardsChampionBonus(league: ScoreLeague): boolean {
 }
 
 function usesMatchScoring(league: ScoreLeague): boolean {
-  return league.scoring_mode === "double_elimination" || league.scoring_mode === "custom";
+  return usesDoubleEliminationScoring(league) || league.scoring_mode === "custom";
+}
+
+function doubleEliminationDefaultPoints(
+  match: { bracket?: string; round: string; roundNumber?: number },
+  matches: Array<{ bracket?: string; round: string; roundNumber?: number }>,
+): number {
+  if (match.bracket === "grand_final" || match.round === "grand_final") return 10;
+  const roundNumber = match.roundNumber ?? 1;
+  const same = matches.filter((item) => item.bracket === match.bracket);
+  const maxRound = Math.max(...same.map((item) => item.roundNumber ?? 1));
+  if (match.bracket === "lower") {
+    if (roundNumber === maxRound) return 6;
+    return roundNumber;
+  }
+  if (roundNumber === maxRound) return 6;
+  if (roundNumber === maxRound - 1 && maxRound >= 3) return 3;
+  if (roundNumber === maxRound - 2 && maxRound >= 4) return 2;
+  return 1;
 }
 
 export type ScoreMatch = {
   id: string;
   round: string;
+  roundNumber?: number;
   bracket?: string;
   points: number | null;
   winnerId: string | null;
@@ -580,7 +606,15 @@ export function championshipMatch<T extends { id: string; round: string; bracket
   );
 }
 
-export function pointsForGraphMatch(league: ScoreLeague, match: { points: number | null; round: string }): number {
+export function pointsForGraphMatch(
+  league: ScoreLeague,
+  match: { points: number | null; round: string; roundNumber?: number; bracket?: string },
+  matches: Array<{ points: number | null; round: string; roundNumber?: number; bracket?: string }> = [],
+): number {
+  if (usesDoubleEliminationScoring(league)) {
+    if (match.points != null && Number.isFinite(match.points)) return match.points;
+    return doubleEliminationDefaultPoints(match, matches.length ? matches : [match]);
+  }
   if (usesMatchScoring(league)) return match.points != null && Number.isFinite(match.points) ? match.points : 0;
   if (match.points != null && Number.isFinite(match.points)) return match.points;
   if (match.round === "quarterfinal") return league.points_quarterfinal;
@@ -598,7 +632,7 @@ export function scoreGraph(
   for (const match of matches) {
     if (!match.winnerId) continue;
     if (pick.selections[match.id] === match.winnerId) {
-      score += pointsForGraphMatch(league, match);
+      score += pointsForGraphMatch(league, match, matches);
     }
   }
   const final = championshipMatch(matches);

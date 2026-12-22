@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { saveBracketPick } from "@/lib/actions/picks";
 import {
   championshipMatch,
@@ -11,7 +12,12 @@ import {
   seriesLabel,
   type GraphMatch,
 } from "@/lib/bracket/engine";
+import { MatchPickRate, MatchPickRateEmpty } from "@/components/match-pick-rate";
 import { TeamLogo } from "@/components/team-logo";
+import {
+  lookupDisplayedPairingRate,
+  type CommunityPairingRate,
+} from "@/lib/community-picks";
 import { championshipPoints } from "@/lib/scoring/rounds";
 import type { League, Match, PickRow, Team } from "@/lib/types";
 
@@ -26,6 +32,7 @@ export function BracketBoard({
   signedIn,
   viewingName,
   mode = "prediction",
+  matchRates = [],
 }: {
   league: League;
   matches: Match[];
@@ -35,7 +42,9 @@ export function BracketBoard({
   signedIn: boolean;
   viewingName?: string | null;
   mode?: Mode;
+  matchRates?: CommunityPairingRate[];
 }) {
+  const router = useRouter();
   const graph = useMemo(() => matches.map((match) => fromDbMatch(match)), [matches]);
   const [selections, setSelections] = useState<Record<string, string>>(existing?.selections ?? {});
   const [savedOnce, setSavedOnce] = useState(Boolean(existing));
@@ -89,7 +98,10 @@ export function BracketBoard({
         championTeamId: predicted.cleanedSelections[champion.id] ?? null,
       });
       setMessage(result.ok ? "Changes saved." : result.error);
-      if (result.ok) setSavedOnce(true);
+      if (result.ok) {
+        setSavedOnce(true);
+        router.refresh();
+      }
     });
   }
 
@@ -180,6 +192,7 @@ export function BracketBoard({
               const teamA = mode === "official" ? match.teamAId : slot?.teamAId ?? null;
               const teamB = mode === "official" ? match.teamBId : slot?.teamBId ?? null;
               const selected = mode === "official" ? match.winnerId : slot?.winnerId ?? null;
+              const rate = lookupDisplayedPairingRate(matchRates, match.id, teamA, teamB);
               return (
                 <div key={match.id} className="absolute" style={{ left: box.x, top: box.y, width: box.width }}>
                   <SeriesCard
@@ -193,6 +206,7 @@ export function BracketBoard({
                     selectedId={selected}
                     officialWinnerId={match.winnerId}
                     teams={teams}
+                    rate={rate}
                     disabled={locked || mode === "official" || !teamA || !teamB}
                     showResult={mode === "prediction" && Boolean(match.winnerId)}
                     onPick={(teamId) => choose(match.id, teamId)}
@@ -287,6 +301,7 @@ function SeriesCard({
   selectedId,
   officialWinnerId,
   teams,
+  rate,
   disabled,
   showResult,
   onPick,
@@ -301,6 +316,7 @@ function SeriesCard({
   selectedId: string | null;
   officialWinnerId: string | null;
   teams: Team[];
+  rate: ReturnType<typeof lookupDisplayedPairingRate>;
   disabled: boolean;
   showResult: boolean;
   onPick: (teamId: string) => void;
@@ -313,10 +329,13 @@ function SeriesCard({
         <span className="truncate text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
           {label}
         </span>
-        <span className="shrink-0 font-mono text-[10px] text-primary">
-          {format}
-          {points != null ? ` · ${points}` : ""}
-          {score ? ` · ${score}` : ""}
+        <span className="flex shrink-0 items-center gap-2">
+          <MatchPickRateEmpty rate={rate} />
+          <span className="font-mono text-[10px] text-primary">
+            {format}
+            {points != null ? ` · ${points}` : ""}
+            {score ? ` · ${score}` : ""}
+          </span>
         </span>
       </div>
       <TeamButton
@@ -324,6 +343,8 @@ function SeriesCard({
         selected={selectedId === teamAId && Boolean(teamAId)}
         eliminated={Boolean(selectedId && teamAId && selectedId !== teamAId)}
         result={showResult ? resultMark(teamAId, officialWinnerId) : null}
+        rate={rate}
+        side="a"
         teams={teams}
         disabled={disabled || !teamAId}
         onPick={onPick}
@@ -334,6 +355,8 @@ function SeriesCard({
         selected={selectedId === teamBId && Boolean(teamBId)}
         eliminated={Boolean(selectedId && teamBId && selectedId !== teamBId)}
         result={showResult ? resultMark(teamBId, officialWinnerId) : null}
+        rate={rate}
+        side="b"
         teams={teams}
         disabled={disabled || !teamBId}
         onPick={onPick}
@@ -352,6 +375,8 @@ function TeamButton({
   selected,
   eliminated,
   result,
+  rate,
+  side,
   teams,
   disabled,
   onPick,
@@ -360,6 +385,8 @@ function TeamButton({
   selected: boolean;
   eliminated: boolean;
   result: string | null;
+  rate: ReturnType<typeof lookupDisplayedPairingRate>;
+  side: "a" | "b";
   teams: Team[];
   disabled: boolean;
   onPick: (teamId: string) => void;
@@ -383,6 +410,7 @@ function TeamButton({
         {team?.seed ? <span className="mr-1 font-mono text-[11px] text-muted">{team.seed}</span> : null}
         {team?.name ?? "TBD"}
       </span>
+      <MatchPickRate rate={rate} side={side} />
       {result ? (
         <span className={`text-[10px] font-semibold uppercase ${result === "Hit" ? "text-success" : "text-error"}`}>
           {result}

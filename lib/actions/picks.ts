@@ -55,5 +55,6 @@ export async function saveBracketPick(input: {
   revalidatePath("/tournaments");
   revalidatePath(`/tournaments/${league.slug}`);
   revalidatePath(`/tournaments/${league.slug}/leaderboard`);
+  revalidatePath("/hall-of-fame");
   return { ok: true };
 }

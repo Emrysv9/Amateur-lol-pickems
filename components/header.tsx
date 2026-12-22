@@ -26,6 +26,9 @@ export function Header({
             <Link href="/archives" className="hover:text-primary">
               Archives
             </Link>
+            <Link href="/hall-of-fame" className="hover:text-primary">
+              Hall of Fame
+            </Link>
             {isAdmin ? (
               <Link href="/admin" className="hover:text-primary">
                 Admin
@@ -73,6 +76,9 @@ export function Header({
         </Link>
         <Link href="/archives" className="hover:text-primary">
           Archives
+        </Link>
+        <Link href="/hall-of-fame" className="hover:text-primary">
+          Hall of Fame
         </Link>
         {isAdmin ? (
           <Link href="/admin" className="hover:text-primary">

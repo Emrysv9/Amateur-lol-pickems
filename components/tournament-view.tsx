@@ -53,6 +53,7 @@ export async function TournamentView({ league }: { league: League }) {
         existing={pick}
         locked={locked}
         signedIn={Boolean(profile)}
+        matchRates={communityRates.matchRates}
       />
       <div className="xl:max-w-6xl">
         <CommunityPickRatesSection rates={communityRates} />
